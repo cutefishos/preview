@@ -117,6 +117,17 @@ TEST_F(UiTest, TheFirstImageFitsThreeQuartersOfTheWorkArea)
     EXPECT_EQ(window.window().size(), (SizeF {960, 480 + PreviewWindow::kHeaderHeight}));
 }
 
+TEST_F(UiTest, TheFirstImageShowsWithoutWaitingForADecode)
+{
+    // A window not on screen yet lays nothing out, so nothing decodes ahead
+    // of it: the image is shown at once, under 300 ms, and decodes as it
+    // shows.
+    const std::string path = writePng(directory.filePath("first.png"), 1000, 500);
+    application.open({path});
+    PreviewWindow& window = onlyWindow();
+    EXPECT_TRUE(waitFor(loop(), [&] { return window.imagePage()->shown().path == path; }, 280ms));
+}
+
 TEST_F(UiTest, KeysStepThroughTheSequence)
 {
     std::vector<std::string> paths;

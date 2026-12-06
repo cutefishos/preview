@@ -58,7 +58,8 @@ public:
 
     // Reads the file's header on a worker and decodes it to fit
     // viewportFor(), then shows it; a decode over 300 ms is shown as it goes,
-    // with the busy indicator.
+    // with the busy indicator. Before the page was first laid out, its window
+    // not on screen yet, the file is shown at once and decodes as it shows.
     void load(const std::string& path);
     // As load(), for the file shown, written over: the new picture takes the
     // shown one's zoom and place.
@@ -116,5 +117,7 @@ private:
     bool m_keepsView = false;
     bool m_busyElapsed = false;
     bool m_wasLoading = false;
+    // Decodes start from a layout pass, which an unmapped window never runs.
+    bool m_laidOut = false;
     double m_topInset = 0;
 };

@@ -247,7 +247,7 @@ ui::SizeF ImagePage::fittedPixels(const ui::ImageInfo& info, ui::SizeF viewport)
 
 void ImagePage::stage(ShownFile file)
 {
-    if (!decodesAhead(file.info)) {
+    if (!decodesAhead(file.info) || !m_laidOut) {
         present(std::move(file));
         return;
     }
@@ -310,6 +310,7 @@ void ImagePage::updateStatus()
 
 void ImagePage::layout()
 {
+    m_laidOut = true;
     // On a screen of another scale the image is decoded again, one image
     // pixel to a device pixel there.
     if (showsImage() && ratio() != m_shownRatio && !m_describe.isPending() && !m_pending)
