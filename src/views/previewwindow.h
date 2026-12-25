@@ -18,7 +18,6 @@
 namespace cutefish::ui {
 class AboutDialog;
 class Animation;
-class DialogWindow;
 class FileChooser;
 class Menu;
 class Toast;
@@ -202,7 +201,7 @@ private:
     std::unique_ptr<cutefish::ui::FileChooser> m_chooser;
     std::unique_ptr<cutefish::ui::AboutDialog> m_about;
     std::unique_ptr<ShortcutsDialog> m_shortcuts;
-    std::unique_ptr<cutefish::ui::DialogWindow> m_savePrompt;
+    std::unique_ptr<cutefish::ui::Window> m_savePrompt;
     bool m_pointerActive = true;
     bool m_ignoreNextWritten = false;
     double m_chromeOpacity = 1;

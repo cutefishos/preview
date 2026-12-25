@@ -69,7 +69,6 @@ public:
     cutefish::ui::HeaderButton* rotate;
     cutefish::ui::HeaderButtonGroup* highlightGroup;
     cutefish::ui::HeaderButton* highlight;
-    cutefish::ui::HeaderButtonGroup* markupGroup;
     cutefish::ui::HeaderButton* markup;
     cutefish::ui::HeaderButtonGroup* searchGroup;
     cutefish::ui::HeaderButton* search;

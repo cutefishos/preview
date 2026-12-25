@@ -38,6 +38,7 @@
 #include "ui/label.h"
 #include "ui/layout.h"
 #include "ui/menu.h"
+#include "ui/popup_glass.h"
 #include "ui/toast.h"
 #include "ui/window.h"
 #include "ui/window_header.h"
@@ -985,54 +986,137 @@ bool PreviewWindow::hasUnsavedChanges() const
 
 bool PreviewWindow::hasUnsavedPrompt() const
 {
-    return m_savePrompt && m_savePrompt->window() != nullptr;
+    return m_savePrompt != nullptr;
 }
 
 void PreviewWindow::promptSaveBeforeClose()
 {
     if (hasUnsavedPrompt())
         return;
-    const std::string name = std::filesystem::path(m_root->pdf->path()).filename().string();
-    m_savePrompt = std::make_unique<ui::DialogWindow>(
-            m_window.get(), format(tr("Save changes to “{name}”?"), {{"name", name}}), 420);
-    m_savePrompt->setCloseVisible(false);
-    m_savePrompt->window()->setBackgroundColor(ui::ColorId::SecondBackground);
-    m_savePrompt->window()->addShortcut(ui::NoModifier, ui::key::Escape, [this] { m_savePrompt->close(); });
 
-    auto content = std::make_unique<ui::ColumnLayout>();
-    content->setSpacing(14);
-    content->setPadding({0, 14, 0, 0});
+    class UnsavedDialogContent : public ui::View
+    {
+    public:
+        UnsavedDialogContent(const std::string& name, std::function<void()> onCancel,
+                             std::function<void()> onDiscard, std::function<void()> onSave)
+        {
+            m_body = addChild<ui::ColumnLayout>();
+            m_body->setSpacing(0);
+            m_body->setPadding({22, 20, 22, 16});
 
-    auto* msg = content->addChild<ui::Label>(tr("Your annotations and changes will be lost if you don't save them."));
-    msg->setWrap(true);
-    msg->setColor(ui::ColorId::DisabledText);
-    msg->setLayoutHints({.fillWidth = true});
+            auto* title = m_body->addChild<ui::Label>(format(tr("Save changes to “{name}”?"), {{"name", name}}));
+            title->setFontSize(13);
+            title->setWeight(700);
+            title->setColor(ui::ColorId::AlertText);
+            title->setWrap(true);
+            title->setLayoutHints({.fillWidth = true});
 
-    auto* actions = content->addChild<ui::RowLayout>();
-    actions->setSpacing(8);
-    ui::LayoutHints hints {.horizontalAlignment = ui::Alignment::End};
-    hints.margins.top = 4;
-    actions->setLayoutHints(hints);
+            auto* msg = m_body->addChild<ui::Label>(tr("If you don't save, your changes will be lost."));
+            msg->setFontSize(13);
+            msg->setColor(ui::ColorId::DisabledText);
+            msg->setWrap(true);
+            ui::LayoutHints msgHints {.fillWidth = true};
+            msgHints.margins.top = 8;
+            msg->setLayoutHints(msgHints);
 
-    auto* dontSave = actions->addChild<ui::DialogButton>(tr("Don't Save"));
-    dontSave->setDestructive(true);
-    dontSave->onClicked = [this] {
-        m_savePrompt->close();
-        forceClose();
+            auto* actions = m_body->addChild<ui::RowLayout>();
+            actions->setSpacing(8);
+            ui::LayoutHints actionHints {.horizontalAlignment = ui::Alignment::End};
+            actionHints.margins.top = 18;
+            actions->setLayoutHints(actionHints);
+
+            auto* cancel = actions->addChild<ui::DialogButton>(tr("Cancel"));
+            cancel->onClicked = std::move(onCancel);
+
+            auto* dontSave = actions->addChild<ui::DialogButton>(tr("Don't Save"));
+            dontSave->setDestructive(true);
+            dontSave->onClicked = std::move(onDiscard);
+
+            auto* save = actions->addChild<ui::DialogButton>(tr("Save"), true);
+            save->onClicked = std::move(onSave);
+
+            m_saveBtn = save;
+        }
+
+        ui::DialogButton* defaultButton() const { return m_saveBtn; }
+
+        ui::SizeF sizeHint() const override { return m_body->sizeHint(); }
+        double heightForWidth(double width) const override { return m_body->heightForWidth(width); }
+        bool acceptsPointer() const override { return true; }
+
+    protected:
+        void layout() override
+        {
+            const ui::RectF bounds = localRect();
+            m_body->setGeometry(bounds);
+            if (window() && window()->backgroundGlassAvailable())
+                window()->setBackgroundBlur(bounds, ui::Theme::current().windowRadius);
+        }
+
+        void paint(ui::Painter&) override
+        {
+            ui::Window* win = window();
+            if (!win || !win->backgroundGlassAvailable())
+                return;
+            const bool darkMode = ui::Theme::current().darkMode;
+            if (m_darkMode == darkMode)
+                return;
+            m_darkMode = darkMode;
+            ui::GlassMaterial glass = ui::popupGlass(darkMode);
+            glass.tintAlpha = 0.8;
+            win->setBackgroundGlass(glass);
+        }
+
+        void pointerPress(const ui::PointerEvent& event) override
+        {
+            if (event.button == ui::MouseButton::Left && window())
+                window()->startMove();
+        }
+
+    private:
+        ui::ColumnLayout* m_body;
+        ui::DialogButton* m_saveBtn;
+        std::optional<bool> m_darkMode;
     };
 
-    auto* cancel = actions->addChild<ui::DialogButton>(tr("Cancel"));
-    cancel->onClicked = [this] { m_savePrompt->close(); };
+    const std::string name = std::filesystem::path(m_root->pdf->path()).filename().string();
+    auto win = std::make_unique<ui::Window>();
+    if (win->backgroundGlassAvailable())
+        ui::PopupGlass::prepare(*win);
+    else
+        win->setBackgroundColor(ui::ColorId::AlertBackground);
+    win->setTransientParent(m_window.get(), true);
+    win->setTitle(format(tr("Save changes to “{name}”?"), {{"name", name}}));
 
-    auto* save = actions->addChild<ui::DialogButton>(tr("Save"), true);
-    save->onClicked = [this] {
+    const auto dismiss = [this] {
+        if (!m_savePrompt)
+            return;
+        std::shared_ptr<ui::Window> doomed(std::move(m_savePrompt));
+        ui::Application::instance()->loop().post([doomed] {});
+    };
+    const auto doSave = [this, dismiss] {
         if (savePdf()) {
-            m_savePrompt->close();
+            dismiss();
             forceClose();
         }
     };
+    const auto doDiscard = [this, dismiss] {
+        dismiss();
+        forceClose();
+    };
 
-    m_savePrompt->setContentView(std::move(content));
+    win->onCloseRequested = dismiss;
+    win->addShortcut(ui::NoModifier, ui::key::Escape, dismiss);
+    win->addShortcut(ui::NoModifier, ui::key::Return, doSave);
+    win->addShortcut(ui::NoModifier, ui::key::KeypadEnter, doSave);
+
+    auto content = std::make_unique<UnsavedDialogContent>(name, dismiss, doDiscard, doSave);
+    ui::DialogButton* focusBtn = content->defaultButton();
+    win->setContentView(std::move(content));
+    win->resize({400, 0});
+    win->setFitsContentHeight(true);
+    focusBtn->setFocus();
+    m_savePrompt = std::move(win);
     m_savePrompt->show();
 }
 
