@@ -28,6 +28,7 @@ struct ImageInfo;
 
 class Application;
 class ImagePage;
+class InfoDialog;
 class PdfPage;
 class PdfRequest;
 class ShortcutsDialog;
@@ -102,6 +103,8 @@ public:
     void savePdfAs();
     bool hasUnsavedChanges() const;
     bool hasUnsavedPrompt() const;
+    void showInfo();
+    bool hasInfoOpen() const;
     // A JPEG or PNG that may be written, still.
     bool canRotate() const;
     // Quarters clockwise; -1 turns left.
@@ -201,6 +204,7 @@ private:
     std::unique_ptr<cutefish::ui::FileChooser> m_chooser;
     std::unique_ptr<cutefish::ui::AboutDialog> m_about;
     std::unique_ptr<ShortcutsDialog> m_shortcuts;
+    std::unique_ptr<InfoDialog> m_info;
     std::unique_ptr<cutefish::ui::Window> m_savePrompt;
     bool m_pointerActive = true;
     bool m_ignoreNextWritten = false;

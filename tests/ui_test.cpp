@@ -607,7 +607,8 @@ TEST_F(UiTest, TheHeaderKeepsOneSpacing)
     EXPECT_EQ(previous.x, toggle.right() + 12);
     EXPECT_EQ(position.x, previous.x + 2 * previous.width + 12);
     EXPECT_EQ(title.x, position.right() + 8);
-    EXPECT_EQ(window.window().size().width - tools.right(), 9);
+    // tools sits 12px before the right-most Info pill, which sits 9px from the edge.
+    EXPECT_EQ(window.window().size().width - tools.right(), 9 + 26 + 12);
     for (const RectF& rect : {toggle, tools, previous})
         EXPECT_EQ(rect.y * 2 + rect.height, PreviewWindow::kHeaderHeight);
     EXPECT_EQ(position.y, title.y);

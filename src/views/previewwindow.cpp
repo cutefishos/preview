@@ -5,6 +5,7 @@
 #include "application.h"
 #include "imagepage.h"
 #include "imagesequence.h"
+#include "infodialog.h"
 #include "markuptoolbar.h"
 #include "pdfdocument.h"
 #include "pdfpage.h"
@@ -17,6 +18,7 @@
 #include "sidebar.h"
 #include "welcomepage.h"
 
+#include "cutefish/files/file_item.h"
 #include "cutefish/files/task.h"
 #include "cutefish/files/url.h"
 
@@ -44,10 +46,14 @@
 #include "ui/window_header.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
+#include <iomanip>
 #include <optional>
+#include <sstream>
 #include <utility>
 
 
@@ -455,6 +461,8 @@ void PreviewWindow::updateHeader()
     row->markup->setChecked(markupActive);
     row->markup->setGlyphColor(markupActive ? std::optional<ui::Color>(ui::color(ui::ColorId::Highlight))
                                             : std::nullopt);
+    row->info->setVisible(document);
+    row->info->setEnabled(document);
     row->search->setVisible(pdf);
     row->search->setEnabled(pdf && m_root->pdf->isReady());
     if (m_root->sidebar->current() != index)
@@ -1176,6 +1184,87 @@ void PreviewWindow::showShortcuts()
     if (!m_shortcuts)
         m_shortcuts = std::make_unique<ShortcutsDialog>(m_window.get());
     m_shortcuts->show();
+}
+
+bool PreviewWindow::hasInfoOpen() const
+{
+    return m_info && m_info->isOpen();
+}
+
+void PreviewWindow::showInfo()
+{
+    if (isWelcome())
+        return;
+    const std::string path = currentPath();
+    if (path.empty())
+        return;
+    if (m_info && m_info->isOpen()) {
+        m_info->close();
+        return;
+    }
+
+    namespace fs = std::filesystem;
+    const fs::path fsPath(path);
+    std::vector<InfoDialog::Entry> entries;
+    entries.emplace_back(tr("Name"), fsPath.filename().string());
+
+    std::error_code ec;
+    const uintmax_t bytes = fs::file_size(fsPath, ec);
+    const std::string sizeStr = ec ? std::string() : files::convertSize(bytes);
+
+    std::string modifiedStr;
+    const auto ftime = fs::last_write_time(fsPath, ec);
+    if (!ec) {
+        const auto sysTime = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+        const std::time_t tt = std::chrono::system_clock::to_time_t(sysTime);
+        std::tm tm {};
+        if (localtime_r(&tt, &tm)) {
+            char buf[32];
+            if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm))
+                modifiedStr = buf;
+        }
+    }
+
+    if (m_kind == DocumentKind::Pdf && m_root->pdf->isReady()) {
+        const PdfDocument* doc = m_root->pdf->document();
+        entries.emplace_back(tr("Kind"), tr("PDF Document"));
+        if (!sizeStr.empty())
+            entries.emplace_back(tr("Size"), sizeStr);
+        entries.emplace_back(tr("Pages"), std::to_string(doc->pageCount()));
+        const int page = std::clamp(m_root->pdf->view()->currentPage(), 0, std::max(0, doc->pageCount() - 1));
+        if (!doc->pageSizes().empty()) {
+            const ui::SizeF sz = doc->pageSizes()[size_t(page)];
+            std::ostringstream ss;
+            ss << std::lround(sz.width) << " × " << std::lround(sz.height) << " pt";
+            entries.emplace_back(tr("Page Size"), ss.str());
+        }
+    } else if (m_kind == DocumentKind::Image && m_root->image->showsImage()) {
+        const ShownFile& shown = m_root->image->shown();
+        entries.emplace_back(tr("Kind"), shown.mimeType.empty() ? tr("Image") : shown.mimeType);
+        if (!shown.size.empty())
+            entries.emplace_back(tr("Size"), shown.size);
+        else if (!sizeStr.empty())
+            entries.emplace_back(tr("Size"), sizeStr);
+        if (shown.info.width > 0 && shown.info.height > 0) {
+            entries.emplace_back(tr("Dimensions"),
+                                 std::to_string(shown.info.width) + " × "
+                                         + std::to_string(shown.info.height) + " px");
+        }
+    } else if (!sizeStr.empty()) {
+        entries.emplace_back(tr("Size"), sizeStr);
+    }
+
+    const std::string parent = fsPath.parent_path().string();
+    if (!parent.empty())
+        entries.emplace_back(tr("Location"), parent);
+    if (!modifiedStr.empty())
+        entries.emplace_back(tr("Modified"), modifiedStr);
+
+    if (!m_info)
+        m_info = std::make_unique<InfoDialog>(m_window.get());
+    m_info->setEntries(std::move(entries));
+    m_info->show();
 }
 
 void PreviewWindow::poke()

@@ -181,6 +181,12 @@ TEST(MarkupUiTest, MarkupToolbarSignatureAndSaveInWindow)
     ASSERT_TRUE(waitFor(cutefish::ui::Application::instance()->loop(),
                         [&] { return win.pdfPage() && win.pdfPage()->isReady(); }, 3000ms));
 
+    EXPECT_FALSE(win.hasInfoOpen());
+    win.showInfo();
+    EXPECT_TRUE(win.hasInfoOpen());
+    win.showInfo();
+    EXPECT_FALSE(win.hasInfoOpen());
+
     EXPECT_FALSE(win.markupShown());
     const double baseInset = win.pdfPage()->view()->topInset();
     win.toggleMarkup();

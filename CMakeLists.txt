@@ -48,6 +48,7 @@ add_library(preview-ui STATIC
     src/application.cpp
     src/views/cards.cpp
     src/views/imagepage.cpp
+    src/views/infodialog.cpp
     src/views/markuptoolbar.cpp
     src/views/passworddialog.cpp
     src/views/pdfpage.cpp

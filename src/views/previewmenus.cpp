@@ -174,7 +174,10 @@ void PreviewWindow::buildMainMenu()
     const size_t rotateRight = tools->addItem(tr("Rotate Right"), [this] { rotate(1); });
     tools->setItemKeyEquivalent(rotateRight, "r", ctrl);
     tools->addSeparator();
-    const size_t annotateRow = rotateRight + 2;
+    const size_t inspectorRow = tools->addItem(tr("Information"), [this] { showInfo(); });
+    tools->setItemKeyEquivalent(inspectorRow, "i", ctrl);
+    tools->addSeparator();
+    const size_t annotateRow = inspectorRow + 2;
     ui::Menu* annotate = tools->addSubmenu(tr("Annotate"));
     const size_t toolSelect = annotate->addItem(tr("Select"), [this] { setAnnotationTool(int(AnnotationTool::Select)); });
     const size_t toolDraw = annotate->addItem(tr("Draw"), [this] { setAnnotationTool(int(AnnotationTool::Draw)); });
@@ -212,9 +215,10 @@ void PreviewWindow::buildMainMenu()
         annotate->setItemChecked(toolRect, cur == AnnotationTool::Rectangle);
         annotate->setItemChecked(toolArrow, cur == AnnotationTool::Arrow);
     };
-    tools->onAboutToShow = [this, tools, pdf, rotateLeft, rotateRight, annotateRow] {
+    tools->onAboutToShow = [this, tools, pdf, rotateLeft, rotateRight, inspectorRow, annotateRow] {
         tools->setItemEnabled(rotateLeft, canRotate());
         tools->setItemEnabled(rotateRight, canRotate());
+        tools->setItemEnabled(inspectorRow, !isWelcome());
         tools->setItemEnabled(annotateRow, pdf());
     };
 
@@ -260,6 +264,7 @@ void PreviewWindow::bindShortcuts()
     window.addShortcut(ctrl | ui::AltModifier, ui::key::letter('g'), [this] { showGoToPage(); });
     window.addShortcut(ctrl, ui::key::letter('l'), [this] { rotate(-1); });
     window.addShortcut(ctrl, ui::key::letter('r'), [this] { rotate(1); });
+    window.addShortcut(ctrl, ui::key::letter('i'), [this] { showInfo(); });
     window.addShortcut(ctrl, ui::key::letter('s'), [this] { savePdf(); });
     window.addShortcut(ctrl | ui::AltModifier, ui::key::letter('s'), [this] { savePdfAs(); });
     window.addShortcut(ctrl, ui::key::letter('z'), [this] { undoAnnotation(); });

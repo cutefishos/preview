@@ -185,13 +185,15 @@ PreviewWindow::HeaderRow::HeaderRow(PreviewWindow& owner, ui::WindowHeader* head
     highlightGroup = addChild<ui::HeaderButtonGroup>();
     highlight = addButton(highlightGroup, "highlight", [&owner] { owner.setAnnotationTool(int(AnnotationTool::Highlight)); });
     markup = addChild<MarkupHeaderButton>([&owner] { owner.toggleMarkup(); });
+    infoGroup = addChild<ui::HeaderButtonGroup>();
+    info = addButton(infoGroup, "info", [&owner] { owner.showInfo(); });
     searchGroup = addChild<ui::HeaderButtonGroup>();
     search = addButton(searchGroup, "search", [&owner] { owner.showFind(); });
 }
 
 void PreviewWindow::HeaderRow::updateGroups()
 {
-    for (ui::HeaderButtonGroup* group : {sidebarGroup, arrows, tools, highlightGroup, searchGroup})
+    for (ui::HeaderButtonGroup* group : {sidebarGroup, arrows, tools, highlightGroup, infoGroup, searchGroup})
         group->setVisible(group->sizeHint().width > 0);
 }
 
@@ -231,7 +233,7 @@ void PreviewWindow::HeaderRow::layout()
     }
     // The window shows only whole device pixels of a fractional width.
     double right = (std::floor(geometry().width * scale) - std::round(kHeaderInset * scale)) / scale;
-    // Right-aligned glass pills: [zoom], [highlight], [markup], [search].
+    // Right-aligned glass pills: [zoom], [highlight], [markup], [info], [search].
     const auto placeRight = [&](ui::View* item) {
         if (!item->isVisible())
             return;
@@ -241,6 +243,7 @@ void PreviewWindow::HeaderRow::layout()
         right -= kGroupGap;
     };
     placeRight(searchGroup);
+    placeRight(infoGroup);
     placeRight(markup);
     placeRight(highlightGroup);
     placeRight(tools);

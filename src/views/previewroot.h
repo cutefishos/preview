@@ -70,6 +70,8 @@ public:
     cutefish::ui::HeaderButtonGroup* highlightGroup;
     cutefish::ui::HeaderButton* highlight;
     cutefish::ui::HeaderButton* markup;
+    cutefish::ui::HeaderButtonGroup* infoGroup;
+    cutefish::ui::HeaderButton* info;
     cutefish::ui::HeaderButtonGroup* searchGroup;
     cutefish::ui::HeaderButton* search;
     double sidebarWidth = 0;
