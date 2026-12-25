@@ -18,6 +18,7 @@ gtest_discover_tests(preview-core-tests)
 
 add_executable(preview-ui-tests
     main.cpp
+    markup_test.cpp
     pdf_test.cpp
     ui_test.cpp
 )

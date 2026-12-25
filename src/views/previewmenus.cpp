@@ -4,6 +4,7 @@
 #include "previewwindow.h"
 #include "application.h"
 #include "imagepage.h"
+#include "pdfannotations.h"
 #include "pdfpage.h"
 #include "pdfview.h"
 #include "previewroot.h"
@@ -58,13 +59,20 @@ void PreviewWindow::buildMainMenu()
         recent->addItem(tr("Clear Recent Files"), [this] { m_application.settings().clearRecentFiles(); });
     };
     file->addSeparator();
+    const size_t saveRow = file->addItem(tr("Save"), [this] { savePdf(); });
+    file->setItemKeyEquivalent(saveRow, "s", ctrl);
+    const size_t saveAsRow = file->addItem(tr("Save As…"), [this] { savePdfAs(); });
+    file->setItemKeyEquivalent(saveAsRow, "s", ctrl | alt);
+    file->addSeparator();
     const size_t closeWindow = file->addItem(tr("Close Window"), [this] { close(); });
     file->setItemKeyEquivalent(closeWindow, "w", ctrl);
     file->addSeparator();
     const size_t show = file->addItem(tr("Show in Files"), [this] { showInFiles(); });
     const size_t trash = file->addItem(tr("Move to Trash"), [this] { moveToTrash(); });
-    file->onAboutToShow = [this, file, recentRow, show, trash] {
+    file->onAboutToShow = [this, file, pdf, recentRow, saveRow, saveAsRow, show, trash] {
         file->setItemEnabled(recentRow, !m_application.settings().recentFiles().empty());
+        file->setItemEnabled(saveRow, pdf() && m_root->pdf->annotations().isDirty());
+        file->setItemEnabled(saveAsRow, pdf());
         file->setItemEnabled(show, !isWelcome());
         file->setItemEnabled(trash, !isWelcome());
         // The trash key differs between the two shortcut conventions, as in Files.
@@ -75,10 +83,16 @@ void PreviewWindow::buildMainMenu()
     };
 
     ui::Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
+    const size_t undoRow = edit->addItem(tr("Undo"), [this] { undoAnnotation(); });
+    edit->setItemKeyEquivalent(undoRow, "z", ctrl);
+    const size_t redoRow = edit->addItem(tr("Redo"), [this] { redoAnnotation(); });
+    edit->setItemKeyEquivalent(redoRow, "z", ctrl | shift);
+    edit->addSeparator();
     const size_t copyRow = edit->addItem(tr("Copy"), [this] { copy(); });
     edit->setItemKeyEquivalent(copyRow, "c", ctrl);
     const size_t selectAll = edit->addItem(tr("Select All"), [this] { this->selectAll(); });
     edit->setItemKeyEquivalent(selectAll, "a", ctrl);
+    const size_t deleteAnnRow = edit->addItem(tr("Delete Annotation"), [this] { deleteSelectedAnnotation(); });
     edit->addSeparator();
     const size_t find = edit->addItem(tr("Find…"), [this] { showFind(); });
     edit->setItemKeyEquivalent(find, "f", ctrl);
@@ -86,8 +100,12 @@ void PreviewWindow::buildMainMenu()
     edit->setItemKeyEquivalent(findNext, "g", ctrl);
     const size_t findPrevious = edit->addItem(tr("Find Previous"), [this] { this->findNext(true); });
     edit->setItemKeyEquivalent(findPrevious, "g", ctrl | shift);
-    edit->onAboutToShow = [this, edit, image, pdf, copyRow, selectAll, find, findNext, findPrevious] {
+    edit->onAboutToShow = [this, edit, image, pdf, undoRow, redoRow, copyRow, selectAll, deleteAnnRow, find, findNext,
+                           findPrevious] {
+        edit->setItemEnabled(undoRow, pdf() && m_root->pdf->annotations().canUndo());
+        edit->setItemEnabled(redoRow, pdf() && m_root->pdf->annotations().canRedo());
         edit->setItemEnabled(copyRow, image() || (pdf() && m_root->pdf->view()->hasSelection()));
+        edit->setItemEnabled(deleteAnnRow, pdf() && m_root->pdf->view()->selectedAnnotation() != 0);
         // Text and search are a PDF's.
         for (const size_t row : {selectAll, find, findNext, findPrevious})
             edit->setItemEnabled(row, pdf());
@@ -97,6 +115,8 @@ void PreviewWindow::buildMainMenu()
     const size_t sidebarRow = view->addItem(tr("Show Sidebar"), [this] { toggleSidebar(); });
     const size_t thumbnails = view->addItem(tr("Thumbnails"), [this] { setShowsContents(false); });
     const size_t contents = view->addItem(tr("Contents"), [this] { setShowsContents(true); });
+    const size_t markupRow = view->addItem(tr("Show Markup Toolbar"), [this] { toggleMarkup(); });
+    view->setItemKeyEquivalent(markupRow, "a", ctrl | shift);
     view->addSeparator();
     const size_t zoomInRow = view->addItem(tr("Zoom In"), [this] { zoomIn(); });
     view->setItemKeyEquivalent(zoomInRow, "=", ctrl);
@@ -109,7 +129,7 @@ void PreviewWindow::buildMainMenu()
     view->addSeparator();
     const size_t fullScreen = view->addItem(tr("Enter Full Screen"), [this] { toggleFullScreen(); });
     view->setItemKeyEquivalent(fullScreen, "f", 0);
-    view->onAboutToShow = [this, view, image, pdf, sidebarRow, thumbnails, contents, zoomInRow, zoomOutRow, fit,
+    view->onAboutToShow = [this, view, image, pdf, sidebarRow, thumbnails, contents, markupRow, zoomInRow, zoomOutRow, fit,
                            actual, fullScreen] {
         view->setItemText(sidebarRow, m_sidebarShown ? tr("Hide Sidebar") : tr("Show Sidebar"));
         view->setItemEnabled(sidebarRow, !isWelcome());
@@ -118,6 +138,8 @@ void PreviewWindow::buildMainMenu()
         view->setItemEnabled(contents, pdf() && m_root->sidebar->hasContents());
         view->setItemChecked(thumbnails, pdf() && m_sidebarShown && !m_root->sidebar->showsContents());
         view->setItemChecked(contents, pdf() && m_sidebarShown && m_root->sidebar->showsContents());
+        view->setItemText(markupRow, markupShown() ? tr("Hide Markup Toolbar") : tr("Show Markup Toolbar"));
+        view->setItemEnabled(markupRow, pdf());
         for (const size_t row : {zoomInRow, zoomOutRow, fit, actual})
             view->setItemEnabled(row, image() || pdf());
         view->setItemEnabled(fullScreen, !isWelcome() || isFullScreen());
@@ -151,9 +173,53 @@ void PreviewWindow::buildMainMenu()
     tools->setItemKeyEquivalent(rotateLeft, "l", ctrl);
     const size_t rotateRight = tools->addItem(tr("Rotate Right"), [this] { rotate(1); });
     tools->setItemKeyEquivalent(rotateRight, "r", ctrl);
-    tools->onAboutToShow = [this, tools, rotateLeft, rotateRight] {
+    tools->addSeparator();
+    const size_t inspectorRow = tools->addItem(tr("Information"), [this] { showInfo(); });
+    tools->setItemKeyEquivalent(inspectorRow, "i", ctrl);
+    tools->addSeparator();
+    const size_t annotateRow = inspectorRow + 2;
+    ui::Menu* annotate = tools->addSubmenu(tr("Annotate"));
+    const size_t toolSelect = annotate->addItem(tr("Select"), [this] { setAnnotationTool(int(AnnotationTool::Select)); });
+    const size_t toolDraw = annotate->addItem(tr("Draw"), [this] { setAnnotationTool(int(AnnotationTool::Draw)); });
+    const size_t toolHighlight = annotate->addItem(tr("Highlight"), [this] { setAnnotationTool(int(AnnotationTool::Highlight)); });
+    const size_t toolEraser = annotate->addItem(tr("Eraser"), [this] { setAnnotationTool(int(AnnotationTool::Eraser)); });
+    const size_t toolText = annotate->addItem(tr("Text"), [this] { setAnnotationTool(int(AnnotationTool::Text)); });
+    const size_t toolRect = annotate->addItem(tr("Rectangle"), [this] { setAnnotationTool(int(AnnotationTool::Rectangle)); });
+    const size_t toolArrow = annotate->addItem(tr("Arrow"), [this] { setAnnotationTool(int(AnnotationTool::Arrow)); });
+    annotate->addSeparator();
+    ui::Menu* signatureMenu = annotate->addSubmenu(tr("Signature"));
+    signatureMenu->onAboutToShow = [this, signatureMenu] {
+        signatureMenu->clear();
+        const auto saved = m_application.settings().signatures();
+        for (const std::string& path : saved) {
+            signatureMenu->addItem(std::filesystem::path(path).filename().string(),
+                                   [this, path] { placeSignature(path); });
+        }
+        if (!saved.empty())
+            signatureMenu->addSeparator();
+        signatureMenu->addItem(tr("Add PNG Signature…"), [this] { addSignatureDialog(); });
+        if (!saved.empty()) {
+            signatureMenu->addSeparator();
+            signatureMenu->addItem(tr("Clear Saved Signatures"),
+                                   [this] { m_application.settings().clearSignatures(); });
+        }
+    };
+    annotate->onAboutToShow = [this, annotate, pdf, toolSelect, toolDraw, toolHighlight, toolEraser, toolText, toolRect,
+                               toolArrow] {
+        const AnnotationTool cur = pdf() ? m_root->pdf->view()->tool() : AnnotationTool::Select;
+        annotate->setItemChecked(toolSelect, cur == AnnotationTool::Select);
+        annotate->setItemChecked(toolDraw, cur == AnnotationTool::Draw);
+        annotate->setItemChecked(toolHighlight, cur == AnnotationTool::Highlight);
+        annotate->setItemChecked(toolEraser, cur == AnnotationTool::Eraser);
+        annotate->setItemChecked(toolText, cur == AnnotationTool::Text);
+        annotate->setItemChecked(toolRect, cur == AnnotationTool::Rectangle);
+        annotate->setItemChecked(toolArrow, cur == AnnotationTool::Arrow);
+    };
+    tools->onAboutToShow = [this, tools, pdf, rotateLeft, rotateRight, inspectorRow, annotateRow] {
         tools->setItemEnabled(rotateLeft, canRotate());
         tools->setItemEnabled(rotateRight, canRotate());
+        tools->setItemEnabled(inspectorRow, !isWelcome());
+        tools->setItemEnabled(annotateRow, pdf());
     };
 
     ui::Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
@@ -198,7 +264,22 @@ void PreviewWindow::bindShortcuts()
     window.addShortcut(ctrl | ui::AltModifier, ui::key::letter('g'), [this] { showGoToPage(); });
     window.addShortcut(ctrl, ui::key::letter('l'), [this] { rotate(-1); });
     window.addShortcut(ctrl, ui::key::letter('r'), [this] { rotate(1); });
-    window.addShortcut(none, ui::key::Delete, [this] { moveToTrash(); });
+    window.addShortcut(ctrl, ui::key::letter('i'), [this] { showInfo(); });
+    window.addShortcut(ctrl, ui::key::letter('s'), [this] { savePdf(); });
+    window.addShortcut(ctrl | ui::AltModifier, ui::key::letter('s'), [this] { savePdfAs(); });
+    window.addShortcut(ctrl, ui::key::letter('z'), [this] { undoAnnotation(); });
+    window.addShortcut(ctrl | shift, ui::key::letter('z'), [this] { redoAnnotation(); });
+    window.addShortcut(ctrl | shift, ui::key::letter('a'), [this] { toggleMarkup(); });
+    window.addShortcut(none, ui::key::BackSpace, [this] {
+        if (!isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->view()->selectedAnnotation() != 0)
+            deleteSelectedAnnotation();
+    });
+    window.addShortcut(none, ui::key::Delete, [this] {
+        if (!isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->view()->selectedAnnotation() != 0)
+            deleteSelectedAnnotation();
+        else
+            moveToTrash();
+    });
     window.addShortcut(ctrl, ui::key::BackSpace, [this] {
         if (ui::commandKeys())
             moveToTrash();

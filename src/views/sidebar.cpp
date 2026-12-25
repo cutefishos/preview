@@ -334,8 +334,8 @@ void Sidebar::setDocument(PdfDocument* document)
         for (const ui::SizeF& page : document->pageSizes())
             m_pageAspect = std::max(m_pageAspect, page.height / page.width);
     }
-    updateRowHeight();
     m_list->setRowCount(document ? size_t(document->pageCount()) : 0);
+    updateRowHeight();
     m_list->reload();
     outlineChanged();
 }

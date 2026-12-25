@@ -5,9 +5,12 @@
 #include "application.h"
 #include "imagepage.h"
 #include "imagesequence.h"
+#include "infodialog.h"
+#include "markuptoolbar.h"
 #include "pdfdocument.h"
 #include "pdfpage.h"
 #include "pdfview.h"
+#include "pdfwriter.h"
 #include "previewroot.h"
 #include "rotation.h"
 #include "turnsaver.h"
@@ -15,6 +18,7 @@
 #include "sidebar.h"
 #include "welcomepage.h"
 
+#include "cutefish/files/file_item.h"
 #include "cutefish/files/task.h"
 #include "cutefish/files/url.h"
 
@@ -25,22 +29,31 @@
 #include "ui/about_dialog.h"
 #include "ui/animation.h"
 #include "ui/application.h"
+#include "ui/cell_layout.h"
 #include "ui/clipboard.h"
 #include "ui/color_provider.h"
+#include "ui/dialog_window.h"
 #include "ui/file_chooser.h"
 #include "ui/header_button.h"
 #include "ui/image.h"
+#include "ui/keys.h"
 #include "ui/label.h"
+#include "ui/layout.h"
 #include "ui/menu.h"
+#include "ui/popup_glass.h"
 #include "ui/toast.h"
 #include "ui/window.h"
 #include "ui/window_header.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
+#include <iomanip>
 #include <optional>
+#include <sstream>
 #include <utility>
 
 
@@ -84,6 +97,11 @@ PreviewWindow::PreviewWindow(Application& application)
     page->viewer()->onContextMenuRequested = [this](ui::PointF position) { openContextMenu(position); };
     m_root->pdf->onStateChanged = [this] { pdfStateChanged(); };
     m_root->pdf->onDocumentReplaced = [this] { m_root->sidebar->setDocument(nullptr); };
+    m_root->pdf->onSignatureMenuRequested = [this] { openSignatureMenu(); };
+    m_root->pdf->onAnnotationsChanged = [this] {
+        updateHeader();
+        updateTitle();
+    };
     PdfView* pages = m_root->pdf->view();
     pages->onCurrentPageChanged = [this] { updateHeader(); };
     pages->onContextMenuRequested = [this](ui::PointF position, const std::string& uri) {
@@ -428,11 +446,23 @@ void PreviewWindow::updateHeader()
     row->title->setVisible(document);
     row->title->setText(shownName());
     row->zoomOut->setVisible(document);
+    row->zoomActual->setVisible(document);
     row->zoomIn->setVisible(document);
     row->zoomOut->setEnabled(zoomable);
+    row->zoomActual->setEnabled(zoomable);
     row->zoomIn->setEnabled(zoomable);
     row->rotate->setVisible(document && !pdf);
     row->rotate->setEnabled(canRotate());
+    row->highlight->setVisible(pdf);
+    row->highlight->setEnabled(pdf && m_root->pdf->isReady());
+    row->markup->setVisible(pdf);
+    row->markup->setEnabled(pdf && m_root->pdf->isReady());
+    const bool markupActive = pdf && m_root->pdf->markupShown();
+    row->markup->setChecked(markupActive);
+    row->markup->setGlyphColor(markupActive ? std::optional<ui::Color>(ui::color(ui::ColorId::Highlight))
+                                            : std::nullopt);
+    row->info->setVisible(document);
+    row->info->setEnabled(document);
     row->search->setVisible(pdf);
     row->search->setEnabled(pdf && m_root->pdf->isReady());
     if (m_root->sidebar->current() != index)
@@ -443,8 +473,12 @@ void PreviewWindow::updateHeader()
 
 std::string PreviewWindow::shownName() const
 {
-    if (m_kind == DocumentKind::Pdf)
-        return std::filesystem::path(m_root->pdf->path()).filename().string();
+    if (m_kind == DocumentKind::Pdf) {
+        std::string name = std::filesystem::path(m_root->pdf->path()).filename().string();
+        if (!name.empty() && m_root->pdf->annotations().isDirty())
+            name += '*';
+        return name;
+    }
     return m_root->image->shown().name;
 }
 
@@ -722,6 +756,10 @@ void PreviewWindow::turnWritten(const std::string& path, int error)
 
 void PreviewWindow::currentWritten()
 {
+    if (m_ignoreNextWritten) {
+        m_ignoreNextWritten = false;
+        return;
+    }
     const std::string path = m_sequence->currentPath();
     if (m_kind == DocumentKind::Pdf) {
         m_root->pdf->load(path);
@@ -776,9 +814,332 @@ void PreviewWindow::openDialog()
     m_chooser->open();
 }
 
-void PreviewWindow::close()
+void PreviewWindow::toggleMarkup()
+{
+    setMarkupShown(!markupShown());
+}
+
+void PreviewWindow::setMarkupShown(bool shown)
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return;
+    m_root->pdf->setMarkupShown(shown);
+    m_root->requestLayout();
+    updateHeader();
+}
+
+bool PreviewWindow::markupShown() const
+{
+    return !isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->markupShown();
+}
+
+void PreviewWindow::setAnnotationTool(int tool)
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return;
+    const auto t = static_cast<AnnotationTool>(tool);
+    if (t == AnnotationTool::Highlight && m_root->pdf->view()->hasSelection()) {
+        m_root->pdf->view()->highlightSelection();
+        m_root->pdf->view()->setTool(AnnotationTool::Select);
+        return;
+    }
+    if (!m_root->pdf->markupShown())
+        setMarkupShown(true);
+    m_root->pdf->view()->setTool(t);
+}
+
+void PreviewWindow::openSignatureMenu()
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return;
+    m_contextMenu = std::make_unique<ui::Menu>();
+    const auto saved = m_application.settings().signatures();
+    for (const std::string& path : saved) {
+        m_contextMenu->addItem(std::filesystem::path(path).filename().string(),
+                               [this, path] { placeSignature(path); });
+    }
+    if (!saved.empty())
+        m_contextMenu->addSeparator();
+    m_contextMenu->addItem(tr("Add PNG Signature…"), [this] { addSignatureDialog(); });
+    if (!saved.empty()) {
+        m_contextMenu->addSeparator();
+        m_contextMenu->addItem(tr("Clear Saved Signatures"),
+                               [this] { m_application.settings().clearSignatures(); });
+    }
+    ui::HeaderButton* btn = m_root->pdf->markupToolbar()->signatureButton();
+    const ui::RectF g = btn->geometry();
+    const ui::PointF pos = btn->mapToWindow({0, g.height});
+    m_contextMenu->popup(m_window.get(), pos);
+}
+
+void PreviewWindow::addSignatureDialog()
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return;
+    m_chooser = std::make_unique<ui::FileChooser>(m_window.get());
+    m_chooser->setMode(ui::FileChooser::Mode::OpenFile);
+    m_chooser->setTitle(tr("Choose PNG Signature"));
+    ui::FileChooser::Filter png;
+    png.name = tr("PNG Images");
+    png.mimeTypes = {"image/png"};
+    png.patterns = {"*.png"};
+    m_chooser->setFilters({png});
+    m_chooser->onAccepted = [this](const std::vector<std::string>& paths, const std::string&) {
+        if (!paths.empty())
+            placeSignature(paths.front());
+    };
+    m_chooser->open();
+}
+
+void PreviewWindow::placeSignature(const std::string& pngPath)
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return;
+    if (!m_root->pdf->markupShown())
+        setMarkupShown(true);
+    if (m_root->pdf->view()->addSignature(pngPath)) {
+        m_application.settings().addSignature(pngPath);
+    } else {
+        if (!m_toast)
+            m_toast = std::make_unique<ui::Toast>(m_window.get());
+        m_toast->show(tr("Could not load PNG signature."));
+    }
+}
+
+void PreviewWindow::undoAnnotation()
+{
+    if (!isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->isReady())
+        m_root->pdf->annotations().undo();
+}
+
+void PreviewWindow::redoAnnotation()
+{
+    if (!isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->isReady())
+        m_root->pdf->annotations().redo();
+}
+
+void PreviewWindow::deleteSelectedAnnotation()
+{
+    if (!isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->isReady())
+        m_root->pdf->view()->deleteSelectedAnnotation();
+}
+
+bool PreviewWindow::savePdf()
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return false;
+    const std::string path = m_root->pdf->path();
+    const std::string& base = m_root->pdf->baseBytes();
+    std::string error;
+    const bool ok = !base.empty() ? PdfWriter::saveBytes(base, path, m_root->pdf->annotations(), &error)
+                                    : PdfWriter::save(path, path, m_root->pdf->annotations(), &error);
+    if (!ok) {
+        if (!m_toast)
+            m_toast = std::make_unique<ui::Toast>(m_window.get());
+        m_toast->show(error.empty() ? tr("Could not save PDF.") : error);
+        return false;
+    }
+    m_ignoreNextWritten = true;
+    m_root->pdf->annotations().markSaved();
+    updateTitle();
+    if (!m_toast)
+        m_toast = std::make_unique<ui::Toast>(m_window.get());
+    m_toast->show(tr("Saved"));
+    return true;
+}
+
+void PreviewWindow::savePdfAs()
+{
+    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
+        return;
+    m_chooser = std::make_unique<ui::FileChooser>(m_window.get());
+    m_chooser->setMode(ui::FileChooser::Mode::SaveFile);
+    m_chooser->setTitle(tr("Save As"));
+    ui::FileChooser::Filter pdfFilter;
+    pdfFilter.name = tr("PDF Documents");
+    pdfFilter.mimeTypes = {"application/pdf"};
+    pdfFilter.patterns = {"*.pdf"};
+    m_chooser->setFilters({pdfFilter});
+    m_chooser->setCurrentFile(m_root->pdf->path());
+    m_chooser->onAccepted = [this](const std::vector<std::string>& paths, const std::string&) {
+        if (paths.empty())
+            return;
+        std::string dest = paths.front();
+        if (std::filesystem::path(dest).extension().empty())
+            dest += ".pdf";
+        const std::string& base = m_root->pdf->baseBytes();
+        std::string error;
+        const bool ok = !base.empty() ? PdfWriter::saveBytes(base, dest, m_root->pdf->annotations(), &error)
+                                        : PdfWriter::save(m_root->pdf->path(), dest, m_root->pdf->annotations(), &error);
+        if (!ok) {
+            if (!m_toast)
+                m_toast = std::make_unique<ui::Toast>(m_window.get());
+            m_toast->show(error.empty() ? tr("Could not save PDF.") : error);
+            return;
+        }
+        m_root->pdf->annotations().markSaved();
+        m_application.settings().addRecentFile(dest);
+        if (!m_toast)
+            m_toast = std::make_unique<ui::Toast>(m_window.get());
+        m_toast->show(tr("Saved"));
+    };
+    m_chooser->open();
+}
+
+bool PreviewWindow::hasUnsavedChanges() const
+{
+    return !isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->isReady()
+           && m_root->pdf->annotations().isDirty();
+}
+
+bool PreviewWindow::hasUnsavedPrompt() const
+{
+    return m_savePrompt != nullptr;
+}
+
+void PreviewWindow::promptSaveBeforeClose()
+{
+    if (hasUnsavedPrompt())
+        return;
+
+    class UnsavedDialogContent : public ui::View
+    {
+    public:
+        UnsavedDialogContent(const std::string& name, std::function<void()> onCancel,
+                             std::function<void()> onDiscard, std::function<void()> onSave)
+        {
+            m_body = addChild<ui::ColumnLayout>();
+            m_body->setSpacing(0);
+            m_body->setPadding({22, 20, 22, 16});
+
+            auto* title = m_body->addChild<ui::Label>(format(tr("Save changes to “{name}”?"), {{"name", name}}));
+            title->setFontSize(13);
+            title->setWeight(700);
+            title->setColor(ui::ColorId::AlertText);
+            title->setWrap(true);
+            title->setLayoutHints({.fillWidth = true});
+
+            auto* msg = m_body->addChild<ui::Label>(tr("If you don't save, your changes will be lost."));
+            msg->setFontSize(13);
+            msg->setColor(ui::ColorId::DisabledText);
+            msg->setWrap(true);
+            ui::LayoutHints msgHints {.fillWidth = true};
+            msgHints.margins.top = 8;
+            msg->setLayoutHints(msgHints);
+
+            auto* actions = m_body->addChild<ui::RowLayout>();
+            actions->setSpacing(8);
+            ui::LayoutHints actionHints {.horizontalAlignment = ui::Alignment::End};
+            actionHints.margins.top = 18;
+            actions->setLayoutHints(actionHints);
+
+            auto* cancel = actions->addChild<ui::DialogButton>(tr("Cancel"));
+            cancel->onClicked = std::move(onCancel);
+
+            auto* dontSave = actions->addChild<ui::DialogButton>(tr("Don't Save"));
+            dontSave->setDestructive(true);
+            dontSave->onClicked = std::move(onDiscard);
+
+            auto* save = actions->addChild<ui::DialogButton>(tr("Save"), true);
+            save->onClicked = std::move(onSave);
+
+            m_saveBtn = save;
+        }
+
+        ui::DialogButton* defaultButton() const { return m_saveBtn; }
+
+        ui::SizeF sizeHint() const override { return m_body->sizeHint(); }
+        double heightForWidth(double width) const override { return m_body->heightForWidth(width); }
+        bool acceptsPointer() const override { return true; }
+
+    protected:
+        void layout() override
+        {
+            const ui::RectF bounds = localRect();
+            m_body->setGeometry(bounds);
+            if (window() && window()->backgroundGlassAvailable())
+                window()->setBackgroundBlur(bounds, ui::Theme::current().windowRadius);
+        }
+
+        void paint(ui::Painter&) override
+        {
+            ui::Window* win = window();
+            if (!win || !win->backgroundGlassAvailable())
+                return;
+            const bool darkMode = ui::Theme::current().darkMode;
+            if (m_darkMode == darkMode)
+                return;
+            m_darkMode = darkMode;
+            ui::GlassMaterial glass = ui::popupGlass(darkMode);
+            glass.tintAlpha = 0.8;
+            win->setBackgroundGlass(glass);
+        }
+
+        void pointerPress(const ui::PointerEvent& event) override
+        {
+            if (event.button == ui::MouseButton::Left && window())
+                window()->startMove();
+        }
+
+    private:
+        ui::ColumnLayout* m_body;
+        ui::DialogButton* m_saveBtn;
+        std::optional<bool> m_darkMode;
+    };
+
+    const std::string name = std::filesystem::path(m_root->pdf->path()).filename().string();
+    auto win = std::make_unique<ui::Window>();
+    if (win->backgroundGlassAvailable())
+        ui::PopupGlass::prepare(*win);
+    else
+        win->setBackgroundColor(ui::ColorId::AlertBackground);
+    win->setTransientParent(m_window.get(), true);
+    win->setTitle(format(tr("Save changes to “{name}”?"), {{"name", name}}));
+
+    const auto dismiss = [this] {
+        if (!m_savePrompt)
+            return;
+        std::shared_ptr<ui::Window> doomed(std::move(m_savePrompt));
+        ui::Application::instance()->loop().post([doomed] {});
+    };
+    const auto doSave = [this, dismiss] {
+        if (savePdf()) {
+            dismiss();
+            forceClose();
+        }
+    };
+    const auto doDiscard = [this, dismiss] {
+        dismiss();
+        forceClose();
+    };
+
+    win->onCloseRequested = dismiss;
+    win->addShortcut(ui::NoModifier, ui::key::Escape, dismiss);
+    win->addShortcut(ui::NoModifier, ui::key::Return, doSave);
+    win->addShortcut(ui::NoModifier, ui::key::KeypadEnter, doSave);
+
+    auto content = std::make_unique<UnsavedDialogContent>(name, dismiss, doDiscard, doSave);
+    ui::DialogButton* focusBtn = content->defaultButton();
+    win->setContentView(std::move(content));
+    win->resize({400, 0});
+    win->setFitsContentHeight(true);
+    focusBtn->setFocus();
+    m_savePrompt = std::move(win);
+    m_savePrompt->show();
+}
+
+void PreviewWindow::forceClose()
 {
     m_application.releaseWindow(this);
+}
+
+void PreviewWindow::close()
+{
+    if (hasUnsavedChanges()) {
+        promptSaveBeforeClose();
+        return;
+    }
+    forceClose();
 }
 
 void PreviewWindow::openContextMenu(ui::PointF position)
@@ -823,6 +1184,87 @@ void PreviewWindow::showShortcuts()
     if (!m_shortcuts)
         m_shortcuts = std::make_unique<ShortcutsDialog>(m_window.get());
     m_shortcuts->show();
+}
+
+bool PreviewWindow::hasInfoOpen() const
+{
+    return m_info && m_info->isOpen();
+}
+
+void PreviewWindow::showInfo()
+{
+    if (isWelcome())
+        return;
+    const std::string path = currentPath();
+    if (path.empty())
+        return;
+    if (m_info && m_info->isOpen()) {
+        m_info->close();
+        return;
+    }
+
+    namespace fs = std::filesystem;
+    const fs::path fsPath(path);
+    std::vector<InfoDialog::Entry> entries;
+    entries.emplace_back(tr("Name"), fsPath.filename().string());
+
+    std::error_code ec;
+    const uintmax_t bytes = fs::file_size(fsPath, ec);
+    const std::string sizeStr = ec ? std::string() : files::convertSize(bytes);
+
+    std::string modifiedStr;
+    const auto ftime = fs::last_write_time(fsPath, ec);
+    if (!ec) {
+        const auto sysTime = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+        const std::time_t tt = std::chrono::system_clock::to_time_t(sysTime);
+        std::tm tm {};
+        if (localtime_r(&tt, &tm)) {
+            char buf[32];
+            if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm))
+                modifiedStr = buf;
+        }
+    }
+
+    if (m_kind == DocumentKind::Pdf && m_root->pdf->isReady()) {
+        const PdfDocument* doc = m_root->pdf->document();
+        entries.emplace_back(tr("Kind"), tr("PDF Document"));
+        if (!sizeStr.empty())
+            entries.emplace_back(tr("Size"), sizeStr);
+        entries.emplace_back(tr("Pages"), std::to_string(doc->pageCount()));
+        const int page = std::clamp(m_root->pdf->view()->currentPage(), 0, std::max(0, doc->pageCount() - 1));
+        if (!doc->pageSizes().empty()) {
+            const ui::SizeF sz = doc->pageSizes()[size_t(page)];
+            std::ostringstream ss;
+            ss << std::lround(sz.width) << " × " << std::lround(sz.height) << " pt";
+            entries.emplace_back(tr("Page Size"), ss.str());
+        }
+    } else if (m_kind == DocumentKind::Image && m_root->image->showsImage()) {
+        const ShownFile& shown = m_root->image->shown();
+        entries.emplace_back(tr("Kind"), shown.mimeType.empty() ? tr("Image") : shown.mimeType);
+        if (!shown.size.empty())
+            entries.emplace_back(tr("Size"), shown.size);
+        else if (!sizeStr.empty())
+            entries.emplace_back(tr("Size"), sizeStr);
+        if (shown.info.width > 0 && shown.info.height > 0) {
+            entries.emplace_back(tr("Dimensions"),
+                                 std::to_string(shown.info.width) + " × "
+                                         + std::to_string(shown.info.height) + " px");
+        }
+    } else if (!sizeStr.empty()) {
+        entries.emplace_back(tr("Size"), sizeStr);
+    }
+
+    const std::string parent = fsPath.parent_path().string();
+    if (!parent.empty())
+        entries.emplace_back(tr("Location"), parent);
+    if (!modifiedStr.empty())
+        entries.emplace_back(tr("Modified"), modifiedStr);
+
+    if (!m_info)
+        m_info = std::make_unique<InfoDialog>(m_window.get());
+    m_info->setEntries(std::move(entries));
+    m_info->show();
 }
 
 void PreviewWindow::poke()

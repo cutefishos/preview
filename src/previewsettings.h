@@ -38,11 +38,18 @@ public:
     void addRecentFile(const std::string& path);
     void clearRecentFiles();
 
+    // Saved PNG signature paths, newest first; missing files are left out.
+    std::vector<std::string> signatures() const;
+    void addSignature(const std::string& path);
+    void clearSignatures();
+
     cutefish::base::Signal<> recentFilesChanged;
 
 private:
     void writeRecentFiles();
+    void writeSignatures();
 
     std::string m_file;
     std::vector<std::string> m_recentFiles;
+    std::vector<std::string> m_signatures;
 };
