@@ -9,7 +9,9 @@
 #include "ui/clipboard.h"
 #include "ui/editable_text.h"
 #include "ui/painter.h"
+#include "ui/path.h"
 #include "ui/scroll_bar.h"
+#include "ui/text_layout.h"
 #include "ui/theme.h"
 #include "ui/window.h"
 
@@ -167,7 +169,23 @@ public:
         PdfDocument* document = m_view->m_document;
         ui::PointF point;
         const int page = document ? m_view->pagePoint(content, &point) : -1;
-        if (page >= 0 && m_view->linkAt(content))
+        if (m_view->m_tool != AnnotationTool::Select) {
+            if (page >= 0 && m_view->pageRect(page).contains(content - m_view->scrollPosition()))
+                shape = m_view->m_tool == AnnotationTool::Text ? ui::CursorShape::Text : ui::CursorShape::Crosshair;
+        } else if (page >= 0 && m_view->m_annotations) {
+            if (handleAt(content, page) >= 0) {
+                shape = ui::CursorShape::Move;
+            } else if (const PdfAnnotation* ann = m_view->m_annotations->hitTest(page, point, 6.0 / m_view->m_zoom)) {
+                (void)ann;
+                shape = ui::CursorShape::Move;
+            } else if (m_view->linkAt(content)) {
+                shape = ui::CursorShape::Pointer;
+            } else if (m_view->pageRect(page).contains(content - m_view->scrollPosition())) {
+                const pdf::PageText* text = document->text(page, PdfWorker::Urgency::Near);
+                if (text && onCharacter(*text, point))
+                    shape = ui::CursorShape::Text;
+            }
+        } else if (page >= 0 && m_view->linkAt(content))
             shape = ui::CursorShape::Pointer;
         else if (page >= 0 && m_view->pageRect(page).contains(content - m_view->scrollPosition())) {
             const pdf::PageText* text = document->text(page, PdfWorker::Urgency::Near);
@@ -191,6 +209,8 @@ private:
     // Dragging a selection past the view's top or bottom scrolls, faster the
     // further out, as text areas do.
     void autoScroll();
+    int handleAt(ui::PointF content, int page) const;
+    void paintAnnotation(ui::Painter& painter, const ui::RectF& content, const PdfAnnotation& ann) const;
 
     PdfView* m_view;
     bool m_pressed = false;
@@ -200,6 +220,18 @@ private:
     base::Timer m_autoScroll;
     ui::PointF m_pressAt;
     std::optional<pdf::Link> m_pressedLink;
+
+    // Active annotation interaction state.
+    enum class DragMode { None, Draw, Highlight, Erase, Shape, MoveAnn, ResizeAnn };
+    DragMode m_dragMode = DragMode::None;
+    int m_dragPage = -1;
+    ui::PointF m_dragStartPage;
+    ui::PointF m_dragLastPage;
+    std::vector<ui::PointF> m_liveInk;
+    std::vector<ui::RectF> m_liveHighlight;
+    ui::RectF m_annStartBounds;
+    int m_resizeHandle = -1; // 0=TL, 1=TR, 2=BR, 3=BL
+    TextPosition m_hlAnchor;
 };
 
 bool PdfView::Canvas::caret(ui::PointF content, TextPosition* position, const pdf::PageText** text)
@@ -293,7 +325,165 @@ void PdfView::Canvas::paint(ui::Painter& painter)
                     fill(points, kSelectionColor);
             }
         }
+        if (m_view->m_annotations) {
+            for (const PdfAnnotation* ann : m_view->m_annotations->forPage(page))
+                paintAnnotation(painter, content, *ann);
+        }
+        if (m_dragPage == page) {
+            if (m_dragMode == DragMode::Draw && !m_liveInk.empty()) {
+                ui::Path path;
+                path.moveTo(content.x + m_liveInk[0].x * zoom, content.y + m_liveInk[0].y * zoom);
+                for (size_t i = 1; i < m_liveInk.size(); ++i)
+                    path.lineTo(content.x + m_liveInk[i].x * zoom, content.y + m_liveInk[i].y * zoom);
+                if (m_liveInk.size() == 1)
+                    path.lineTo(content.x + (m_liveInk[0].x + 0.1) * zoom, content.y + m_liveInk[0].y * zoom);
+                painter.strokePath(path, m_view->m_strokeColor, m_view->m_strokeWidth * zoom, ui::LineCap::Round,
+                                   ui::LineJoin::Round);
+            } else if (m_dragMode == DragMode::Highlight) {
+                const ui::Color hlColor = m_view->m_strokeColor.withAlpha(0.35);
+                for (const ui::RectF& r : m_liveHighlight)
+                    fill(r, hlColor);
+            } else if (m_dragMode == DragMode::Shape) {
+                PdfAnnotation preview;
+                ShapeAnnotation shape;
+                shape.kind = m_view->m_tool == AnnotationTool::Arrow ? ShapeAnnotation::Kind::Arrow
+                                                                     : ShapeAnnotation::Kind::Rectangle;
+                shape.start = m_dragStartPage;
+                shape.end = m_dragLastPage;
+                shape.color = m_view->m_strokeColor;
+                shape.strokeWidth = m_view->m_strokeWidth;
+                preview.payload = shape;
+                paintAnnotation(painter, content, preview);
+            }
+        }
         painter.restore();
+    }
+}
+
+int PdfView::Canvas::handleAt(ui::PointF content, int page) const
+{
+    if (!m_view->m_annotations || m_view->m_selectedAnnotation == 0)
+        return -1;
+    const PdfAnnotation* ann = m_view->m_annotations->find(m_view->m_selectedAnnotation);
+    if (!ann || ann->page != page || !ann->isResizable())
+        return -1;
+    const ui::RectF pr = m_view->pageRect(page);
+    const ui::PointF pan = m_view->scrollPosition();
+    const double zoom = m_view->m_zoom;
+    const ui::RectF b = ann->bounds();
+    const ui::RectF box {pr.x + pan.x + b.x * zoom, pr.y + pan.y + b.y * zoom, b.width * zoom, b.height * zoom};
+    const ui::PointF corners[4] = {
+            {box.x, box.y},
+            {box.right(), box.y},
+            {box.right(), box.bottom()},
+            {box.x, box.bottom()},
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (std::hypot(content.x - corners[i].x, content.y - corners[i].y) <= 8.0)
+            return i;
+    }
+    return -1;
+}
+
+void PdfView::Canvas::paintAnnotation(ui::Painter& painter, const ui::RectF& content, const PdfAnnotation& ann) const
+{
+    const double zoom = m_view->m_zoom;
+    std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, InkAnnotation>) {
+                    if (item.points.empty())
+                        return;
+                    ui::Path path;
+                    path.moveTo(content.x + item.points[0].x * zoom, content.y + item.points[0].y * zoom);
+                    for (size_t i = 1; i < item.points.size(); ++i)
+                        path.lineTo(content.x + item.points[i].x * zoom, content.y + item.points[i].y * zoom);
+                    if (item.points.size() == 1)
+                        path.lineTo(content.x + (item.points[0].x + 0.1) * zoom, content.y + item.points[0].y * zoom);
+                    painter.strokePath(path, item.color, item.strokeWidth * zoom, ui::LineCap::Round,
+                                       ui::LineJoin::Round);
+                } else if constexpr (std::is_same_v<T, HighlightAnnotation>) {
+                    for (const ui::RectF& r : item.rects) {
+                        painter.fillRect({content.x + r.x * zoom, content.y + r.y * zoom, r.width * zoom,
+                                          r.height * zoom},
+                                         item.color);
+                    }
+                } else if constexpr (std::is_same_v<T, ShapeAnnotation>) {
+                    const ui::PointF a {content.x + item.start.x * zoom, content.y + item.start.y * zoom};
+                    const ui::PointF b {content.x + item.end.x * zoom, content.y + item.end.y * zoom};
+                    ui::Path path;
+                    if (item.kind == ShapeAnnotation::Kind::Rectangle) {
+                        const double x = std::min(a.x, b.x);
+                        const double y = std::min(a.y, b.y);
+                        path.addRect({x, y, std::abs(b.x - a.x), std::abs(b.y - a.y)});
+                    } else {
+                        path.moveTo(a);
+                        path.lineTo(b);
+                        const double dx = b.x - a.x;
+                        const double dy = b.y - a.y;
+                        const double len = std::hypot(dx, dy);
+                        if (len > 1.0) {
+                            const double ux = dx / len;
+                            const double uy = dy / len;
+                            const double head = std::max(8.0, item.strokeWidth * 3.5) * zoom;
+                            const double wing = head * 0.5;
+                            path.moveTo(b);
+                            path.lineTo(b.x - ux * head - uy * wing, b.y - uy * head + ux * wing);
+                            path.moveTo(b);
+                            path.lineTo(b.x - ux * head + uy * wing, b.y - uy * head - ux * wing);
+                        }
+                    }
+                    painter.strokePath(path, item.color, item.strokeWidth * zoom, ui::LineCap::Round,
+                                       ui::LineJoin::Round);
+                } else if constexpr (std::is_same_v<T, TextAnnotation>) {
+                    const ui::RectF box {content.x + item.rect.x * zoom, content.y + item.rect.y * zoom,
+                                         item.rect.width * zoom, item.rect.height * zoom};
+                    if (!item.text.empty()) {
+                        ui::TextLayout layout(item.text, ui::FontSpec {"sans-serif", item.fontSize * zoom},
+                                              painter.scale(), false);
+                        layout.setWrap(ui::TextLayout::Wrap::WordOrAnywhere);
+                        layout.setDefaultColor(item.color);
+                        const double lineWidth = std::max(10.0, box.width - 8.0 * zoom);
+                        layout.beginLayout();
+                        double ly = 0;
+                        while (true) {
+                            const int idx = layout.createLine(lineWidth, {0, ly});
+                            if (idx < 0)
+                                break;
+                            const auto& line = layout.lineAt(idx);
+                            ly += line.ascent + line.descent + 2.0 * zoom;
+                        }
+                        layout.endLayout();
+                        layout.draw(painter, {box.x + 4.0 * zoom, box.y + 2.0 * zoom});
+                    }
+                } else if constexpr (std::is_same_v<T, SignatureAnnotation>) {
+                    if (!item.raster.isNull()) {
+                        const ui::RectF box {content.x + item.rect.x * zoom, content.y + item.rect.y * zoom,
+                                             item.rect.width * zoom, item.rect.height * zoom};
+                        painter.drawImage(item.raster.skImage(), box);
+                    }
+                }
+            },
+            ann.payload);
+
+    if (ann.id != 0 && ann.id == m_view->m_selectedAnnotation) {
+        const ui::RectF b = ann.bounds();
+        const ui::RectF box {content.x + b.x * zoom, content.y + b.y * zoom, b.width * zoom, b.height * zoom};
+        const ui::Color accent = ui::Color::rgb(0x0A84FF);
+        painter.strokeRoundedRect(box, 2, accent, 1);
+        if (ann.isResizable()) {
+            const ui::PointF corners[4] = {
+                    {box.x, box.y},
+                    {box.right(), box.y},
+                    {box.right(), box.bottom()},
+                    {box.x, box.bottom()},
+            };
+            for (const ui::PointF& c : corners) {
+                const ui::RectF hr {c.x - 4, c.y - 4, 8, 8};
+                painter.fillRect(hr, ui::Color {255, 255, 255, 255});
+                painter.strokeRoundedRect(hr, 1, accent, 1);
+            }
+        }
     }
 }
 
@@ -312,6 +502,90 @@ void PdfView::Canvas::pointerPress(const ui::PointerEvent& event)
     m_pressed = true;
     m_dragged = false;
     m_pressAt = event.position;
+    m_dragMode = DragMode::None;
+    m_dragPage = -1;
+
+    ui::PointF pagePt;
+    const int page = m_view->pagePoint(event.position, &pagePt);
+    const ui::SizeF pageSize = page >= 0 ? m_view->m_document->pageSizes()[size_t(page)] : ui::SizeF {};
+    const auto clampToPage = [&](ui::PointF p) -> ui::PointF {
+        return {std::clamp(p.x, 0.0, pageSize.width), std::clamp(p.y, 0.0, pageSize.height)};
+    };
+
+    if (m_view->m_tool != AnnotationTool::Select) {
+        m_view->clearSelection();
+        m_view->selectAnnotation(0);
+        if (page < 0)
+            return;
+        m_dragPage = page;
+        m_dragStartPage = m_dragLastPage = clampToPage(pagePt);
+        switch (m_view->m_tool) {
+        case AnnotationTool::Draw:
+            m_dragMode = DragMode::Draw;
+            m_liveInk = {m_dragStartPage};
+            requestPaint();
+            return;
+        case AnnotationTool::Highlight:
+            m_dragMode = DragMode::Highlight;
+            m_liveHighlight.clear();
+            caret(event.position, &m_hlAnchor);
+            requestPaint();
+            return;
+        case AnnotationTool::Eraser:
+            m_dragMode = DragMode::Erase;
+            if (m_view->m_annotations) {
+                m_view->m_annotations->beginBatch();
+                m_view->m_annotations->eraseAlong(page, m_dragStartPage, m_dragStartPage, 8.0 / m_view->m_zoom);
+            }
+            return;
+        case AnnotationTool::Rectangle:
+        case AnnotationTool::Arrow:
+            m_dragMode = DragMode::Shape;
+            requestPaint();
+            return;
+        case AnnotationTool::Text: {
+            m_pressed = false;
+            const double w = std::min(180.0, std::max(60.0, pageSize.width - m_dragStartPage.x - 8.0));
+            const double h = 36.0;
+            const ui::RectF r {std::min(m_dragStartPage.x, std::max(0.0, pageSize.width - w)),
+                               std::min(m_dragStartPage.y, std::max(0.0, pageSize.height - h)), w, h};
+            if (m_view->onTextAnnotationRequested)
+                m_view->onTextAnnotationRequested(page, r, 0);
+            return;
+        }
+        case AnnotationTool::Select:
+            break;
+        }
+    }
+
+    if (page >= 0 && m_view->m_annotations) {
+        const int handle = handleAt(event.position, page);
+        if (handle >= 0) {
+            const PdfAnnotation* ann = m_view->m_annotations->find(m_view->m_selectedAnnotation);
+            m_dragMode = DragMode::ResizeAnn;
+            m_dragPage = page;
+            m_resizeHandle = handle;
+            m_annStartBounds = ann->bounds();
+            m_dragStartPage = m_dragLastPage = pagePt;
+            return;
+        }
+        if (const PdfAnnotation* ann = m_view->m_annotations->hitTest(page, pagePt, 6.0 / m_view->m_zoom)) {
+            m_view->selectAnnotation(ann->id);
+            if (event.clickCount >= 2 && std::holds_alternative<TextAnnotation>(ann->payload)
+                && m_view->onTextAnnotationRequested) {
+                m_pressed = false;
+                m_view->onTextAnnotationRequested(page, ann->bounds(), ann->id);
+                return;
+            }
+            m_dragMode = DragMode::MoveAnn;
+            m_dragPage = page;
+            m_annStartBounds = ann->bounds();
+            m_dragStartPage = m_dragLastPage = pagePt;
+            return;
+        }
+    }
+    m_view->selectAnnotation(0);
+
     const pdf::Link* link = m_view->linkAt(event.position);
     const bool selecting = event.device == ui::PointerDevice::TouchScreen && event.clickCount > 1;
     m_pressedLink = link && !selecting ? std::optional<pdf::Link>(*link) : std::nullopt;
@@ -345,6 +619,103 @@ void PdfView::Canvas::pointerMove(const ui::PointerEvent& event)
         return;
     if (std::hypot(event.position.x - m_pressAt.x, event.position.y - m_pressAt.y) > kDragDistance)
         m_dragged = true;
+
+    if (m_dragMode != DragMode::None && m_dragPage >= 0 && m_view->m_document) {
+        const ui::RectF pr = m_view->pageRect(m_dragPage);
+        const ui::PointF pan = m_view->scrollPosition();
+        const double zoom = m_view->m_zoom;
+        const ui::SizeF pageSize = m_view->m_document->pageSizes()[size_t(m_dragPage)];
+        ui::PointF pagePt {(event.position.x - (pr.x + pan.x)) / zoom, (event.position.y - (pr.y + pan.y)) / zoom};
+        pagePt.x = std::clamp(pagePt.x, 0.0, pageSize.width);
+        pagePt.y = std::clamp(pagePt.y, 0.0, pageSize.height);
+
+        switch (m_dragMode) {
+        case DragMode::Draw:
+            if (std::hypot(pagePt.x - m_dragLastPage.x, pagePt.y - m_dragLastPage.y) >= 1.5 / zoom) {
+                m_liveInk.push_back(pagePt);
+                m_dragLastPage = pagePt;
+                requestPaint();
+            }
+            return;
+        case DragMode::Highlight: {
+            m_dragLastPage = pagePt;
+            m_liveHighlight.clear();
+            TextPosition pos;
+            if (caret(event.position, &pos) && pos.page == m_dragPage && m_hlAnchor.page == m_dragPage
+                && pos.index != m_hlAnchor.index) {
+                if (const pdf::PageText* text = m_view->m_document->text(m_dragPage)) {
+                    const size_t first = std::min(m_hlAnchor.index, pos.index);
+                    const size_t last = std::max(m_hlAnchor.index, pos.index);
+                    m_liveHighlight = rangeRects(*text, first, last);
+                }
+            }
+            if (m_liveHighlight.empty()) {
+                const double x = std::min(m_dragStartPage.x, pagePt.x);
+                const double y = std::min(m_dragStartPage.y, pagePt.y);
+                const double w = std::abs(pagePt.x - m_dragStartPage.x);
+                const double h = std::max(10.0, std::abs(pagePt.y - m_dragStartPage.y));
+                if (w > 2.0)
+                    m_liveHighlight.push_back({x, y, w, h});
+            }
+            requestPaint();
+            return;
+        }
+        case DragMode::Erase:
+            if (m_view->m_annotations)
+                m_view->m_annotations->eraseAlong(m_dragPage, m_dragLastPage, pagePt, 8.0 / zoom);
+            m_dragLastPage = pagePt;
+            return;
+        case DragMode::Shape:
+            m_dragLastPage = pagePt;
+            requestPaint();
+            return;
+        case DragMode::MoveAnn:
+            if (m_view->m_annotations && m_view->m_selectedAnnotation != 0) {
+                const double dx = pagePt.x - m_dragStartPage.x;
+                const double dy = pagePt.y - m_dragStartPage.y;
+                ui::RectF r = m_annStartBounds;
+                r.x = std::clamp(r.x + dx, 0.0, std::max(0.0, pageSize.width - r.width));
+                r.y = std::clamp(r.y + dy, 0.0, std::max(0.0, pageSize.height - r.height));
+                m_view->m_annotations->setBoundsDirect(m_view->m_selectedAnnotation, r);
+            }
+            return;
+        case DragMode::ResizeAnn:
+            if (m_view->m_annotations && m_view->m_selectedAnnotation != 0) {
+                const PdfAnnotation* ann = m_view->m_annotations->find(m_view->m_selectedAnnotation);
+                if (!ann)
+                    return;
+                ui::RectF r = m_annStartBounds;
+                const double minDim = 16.0;
+                double left = r.x;
+                double top = r.y;
+                double right = r.right();
+                double bottom = r.bottom();
+                if (m_resizeHandle == 0 || m_resizeHandle == 3)
+                    left = std::min(pagePt.x, right - minDim);
+                if (m_resizeHandle == 1 || m_resizeHandle == 2)
+                    right = std::max(pagePt.x, left + minDim);
+                if (m_resizeHandle == 0 || m_resizeHandle == 1)
+                    top = std::min(pagePt.y, bottom - minDim);
+                if (m_resizeHandle == 2 || m_resizeHandle == 3)
+                    bottom = std::max(pagePt.y, top + minDim);
+                if (ann->preservesAspectRatio() && m_annStartBounds.height > 0) {
+                    const double aspect = m_annStartBounds.width / m_annStartBounds.height;
+                    const double newW = right - left;
+                    const double newH = newW / aspect;
+                    if (m_resizeHandle == 0 || m_resizeHandle == 1)
+                        top = bottom - newH;
+                    else
+                        bottom = top + newH;
+                }
+                m_view->m_annotations->setBoundsDirect(m_view->m_selectedAnnotation,
+                                                       {left, top, right - left, bottom - top});
+            }
+            return;
+        case DragMode::None:
+            break;
+        }
+    }
+
     TextPosition position;
     if (m_dragged && m_selecting && caret(event.position, &position))
         m_view->setSelection(m_view->m_anchor, position);
@@ -381,6 +752,62 @@ void PdfView::Canvas::pointerRelease(const ui::PointerEvent& event)
         return;
     m_pressed = false;
     m_autoScroll.stop();
+
+    if (m_dragMode != DragMode::None) {
+        const DragMode mode = m_dragMode;
+        const int page = m_dragPage;
+        m_dragMode = DragMode::None;
+        m_dragPage = -1;
+        if (m_view->m_annotations && page >= 0) {
+            switch (mode) {
+            case DragMode::Draw:
+                if (!m_liveInk.empty()) {
+                    InkAnnotation ink;
+                    ink.points = std::move(m_liveInk);
+                    ink.color = m_view->m_strokeColor;
+                    ink.strokeWidth = m_view->m_strokeWidth;
+                    m_view->m_annotations->add(page, std::move(ink));
+                }
+                m_liveInk.clear();
+                break;
+            case DragMode::Highlight:
+                if (!m_liveHighlight.empty()) {
+                    HighlightAnnotation hl;
+                    hl.rects = std::move(m_liveHighlight);
+                    hl.color = m_view->m_strokeColor.withAlpha(0.35);
+                    m_view->m_annotations->add(page, std::move(hl));
+                }
+                m_liveHighlight.clear();
+                break;
+            case DragMode::Erase:
+                m_view->m_annotations->endBatch();
+                break;
+            case DragMode::Shape:
+                if (std::hypot(m_dragLastPage.x - m_dragStartPage.x, m_dragLastPage.y - m_dragStartPage.y) > 2.0) {
+                    ShapeAnnotation shape;
+                    shape.kind = m_view->m_tool == AnnotationTool::Arrow ? ShapeAnnotation::Kind::Arrow
+                                                                         : ShapeAnnotation::Kind::Rectangle;
+                    shape.start = m_dragStartPage;
+                    shape.end = m_dragLastPage;
+                    shape.color = m_view->m_strokeColor;
+                    shape.strokeWidth = m_view->m_strokeWidth;
+                    const uint64_t id = m_view->m_annotations->add(page, std::move(shape));
+                    m_view->selectAnnotation(id);
+                }
+                break;
+            case DragMode::MoveAnn:
+            case DragMode::ResizeAnn:
+                if (const PdfAnnotation* ann = m_view->m_annotations->find(m_view->m_selectedAnnotation))
+                    m_view->m_annotations->updateBounds(ann->id, m_annStartBounds, ann->bounds());
+                break;
+            case DragMode::None:
+                break;
+            }
+        }
+        requestPaint();
+        return;
+    }
+
     if (m_dragged || !m_pressedLink)
         return;
     const pdf::Link* link = m_view->linkAt(event.position);
@@ -987,4 +1414,127 @@ void PdfView::hoverMove(const ui::PointerEvent& event)
     m_pointer = event.position;
     if (m_document)
         m_canvas->updateCursor(scrollPosition() + event.position);
+}
+
+void PdfView::setAnnotations(PdfAnnotations* annotations)
+{
+    m_annotations = annotations;
+    m_selectedAnnotation = 0;
+    if (annotations) {
+        m_annotationsSubscription = annotations->changed.connect([this] {
+            if (m_selectedAnnotation != 0 && !m_annotations->find(m_selectedAnnotation)) {
+                m_selectedAnnotation = 0;
+                if (onSelectedAnnotationChanged)
+                    onSelectedAnnotationChanged();
+            }
+            m_canvas->requestPaint();
+        });
+    } else {
+        m_annotationsSubscription = {};
+    }
+    m_canvas->requestPaint();
+}
+
+void PdfView::setTool(AnnotationTool tool)
+{
+    if (m_tool == tool)
+        return;
+    m_tool = tool;
+    if (tool != AnnotationTool::Select)
+        selectAnnotation(0);
+    if (m_document)
+        m_canvas->updateCursor(scrollPosition() + m_pointer);
+    if (onToolChanged)
+        onToolChanged();
+}
+
+void PdfView::setStrokeColor(ui::Color color)
+{
+    m_strokeColor = color;
+}
+
+void PdfView::setStrokeWidth(double width)
+{
+    m_strokeWidth = std::clamp(width, 0.5, 24.0);
+}
+
+void PdfView::selectAnnotation(uint64_t id)
+{
+    if (m_selectedAnnotation == id)
+        return;
+    m_selectedAnnotation = id;
+    m_canvas->requestPaint();
+    if (onSelectedAnnotationChanged)
+        onSelectedAnnotationChanged();
+}
+
+void PdfView::deleteSelectedAnnotation()
+{
+    if (!m_annotations || m_selectedAnnotation == 0)
+        return;
+    const uint64_t id = m_selectedAnnotation;
+    m_selectedAnnotation = 0;
+    m_annotations->remove(id);
+    if (onSelectedAnnotationChanged)
+        onSelectedAnnotationChanged();
+}
+
+bool PdfView::addSignature(const std::string& pngPath)
+{
+    if (!m_document || !m_annotations)
+        return false;
+    ui::Image img = ui::Image::fromFile(pngPath);
+    if (img.isNull())
+        return false;
+    const int page = std::clamp(m_currentPage, 0, m_document->pageCount() - 1);
+    const ui::SizeF pageSize = m_document->pageSizes()[size_t(page)];
+    const double targetW = std::min(180.0, pageSize.width * 0.5);
+    const double aspect = double(img.height()) / std::max(1, img.width());
+    const double targetH = std::min(targetW * aspect, pageSize.height * 0.4);
+    const double finalW = targetH / aspect;
+
+    // Place near the center of the visible part of `page`, or page center.
+    const ui::RectF pr = pageRect(page);
+    const double visTop = std::max(pr.y, m_topInset);
+    const double visBottom = std::min(pr.bottom(), geometry().height);
+    const double centerY = visBottom > visTop ? ((visTop + visBottom) * 0.5 - pr.y) / m_zoom : pageSize.height * 0.5;
+    const double centerX = pageSize.width * 0.5;
+
+    SignatureAnnotation sig;
+    sig.pngPath = pngPath;
+    sig.image = std::move(img);
+    std::vector<uint32_t> pixels(sig.image.bits(),
+                                 sig.image.bits() + size_t(sig.image.width()) * size_t(sig.image.height()));
+    sig.raster = ui::RasterImage(sig.image.width(), sig.image.height(), std::move(pixels), false);
+    sig.rect = {std::clamp(centerX - finalW * 0.5, 0.0, std::max(0.0, pageSize.width - finalW)),
+                std::clamp(centerY - targetH * 0.5, 0.0, std::max(0.0, pageSize.height - targetH)), finalW, targetH};
+
+    const uint64_t id = m_annotations->add(page, std::move(sig));
+    setTool(AnnotationTool::Select);
+    selectAnnotation(id);
+    return true;
+}
+
+void PdfView::highlightSelection()
+{
+    if (!m_document || !m_annotations || !hasSelection())
+        return;
+    const TextPosition start = selectionStart();
+    const TextPosition end = selectionEnd();
+    m_annotations->beginBatch();
+    for (int page = start.page; page <= end.page; ++page) {
+        if (const pdf::PageText* text = m_document->text(page, PdfWorker::Urgency::Now)) {
+            const size_t first = page == start.page ? start.index : 0;
+            const size_t last = page == end.page ? end.index : text->characters.size();
+            std::vector<ui::RectF> rects = rangeRects(*text, first, last);
+            if (!rects.empty()) {
+                HighlightAnnotation hl;
+                hl.rects = std::move(rects);
+                hl.color = m_strokeColor.withAlpha(0.35);
+                m_annotations->add(page, std::move(hl));
+            }
+        }
+    }
+    m_annotations->endBatch();
+    clearSelection();
 }

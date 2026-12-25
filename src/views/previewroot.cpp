@@ -4,6 +4,7 @@
 #include "previewroot.h"
 #include "application.h"
 #include "imagepage.h"
+#include "markuptoolbar.h"
 #include "pdfpage.h"
 #include "pdfview.h"
 #include "sidebar.h"
@@ -84,14 +85,20 @@ PreviewWindow::HeaderRow::HeaderRow(PreviewWindow& owner, ui::WindowHeader* head
     page->setVisible(false);
     tools = addChild<ui::HeaderButtonGroup>();
     zoomOut = addButton(tools, "zoom-out", [&owner] { owner.zoomOut(); });
+    zoomActual = addButton(tools, "zoom-actual", [&owner] { owner.zoomToActualSize(); });
     zoomIn = addButton(tools, "zoom-in", [&owner] { owner.zoomIn(); });
     rotate = addButton(tools, "rotate-left", [&owner] { owner.rotate(-1); });
-    search = addButton(tools, "search", [&owner] { owner.showFind(); });
+    highlightGroup = addChild<ui::HeaderButtonGroup>();
+    highlight = addButton(highlightGroup, "highlight", [&owner] { owner.setAnnotationTool(int(AnnotationTool::Highlight)); });
+    markupGroup = addChild<ui::HeaderButtonGroup>();
+    markup = addButton(markupGroup, "markup", [&owner] { owner.toggleMarkup(); });
+    searchGroup = addChild<ui::HeaderButtonGroup>();
+    search = addButton(searchGroup, "search", [&owner] { owner.showFind(); });
 }
 
 void PreviewWindow::HeaderRow::updateGroups()
 {
-    for (ui::HeaderButtonGroup* group : {sidebarGroup, arrows, tools})
+    for (ui::HeaderButtonGroup* group : {sidebarGroup, arrows, tools, highlightGroup, markupGroup, searchGroup})
         group->setVisible(group->sizeHint().width > 0);
 }
 
@@ -131,11 +138,13 @@ void PreviewWindow::HeaderRow::layout()
     }
     // The window shows only whole device pixels of a fractional width.
     double right = (std::floor(geometry().width * scale) - std::round(kHeaderInset * scale)) / scale;
-    // Rotate for an image, search for a PDF, in one place.
-    if (tools->isVisible()) {
-        right = snap(right - plateWidth(tools));
-        place(tools, right, top);
-        right -= kGroupGap;
+    // Right-aligned glass pills: [zoom], [highlight], [markup], [search].
+    for (ui::HeaderButtonGroup* group : {searchGroup, markupGroup, highlightGroup, tools}) {
+        if (group->isVisible()) {
+            right = snap(right - plateWidth(group));
+            place(group, right, top);
+            right -= kGroupGap;
+        }
     }
     const ui::SizeF hint = title->sizeHint();
     title->setColor(ui::ColorId::Text);
@@ -191,6 +200,9 @@ PreviewWindow::Root::Root(PreviewWindow& owner)
     pdfBackdrop = addChild<ui::HeaderBackdrop>(pdf->view());
     bar = addChild<HeaderBar>(kHeaderHeight);
     row = bar->header->setContent<HeaderRow>(owner, bar->header);
+    markup = addChild<MarkupToolbar>();
+    markup->setVisible(false);
+    pdf->setMarkupToolbar(markup);
     divider = addChild<ui::SidebarDivider>(Sidebar::kMinimumWidth, Sidebar::kMaximumWidth, Sidebar::kDefaultWidth);
     divider->setName("sidebarDivider");
     divider->onResized = [this](double width) {
@@ -251,14 +263,19 @@ void PreviewWindow::Root::layout()
     pdf->view()->setPageShadows(!fullScreen);
     pdf->setGeometry(content);
     welcome->setGeometry({left, kHeaderHeight, width, std::max(0.0, rect.height - kHeaderHeight)});
+    const bool showMarkup = pdfShown && pdf->isReady() && pdf->markupShown();
+    const double markupHeight = showMarkup ? MarkupToolbar::kHeight : 0.0;
     imageBackdrop->setVisible(!fullScreen && image->isVisible());
     pdfBackdrop->setVisible(!fullScreen && pdfShown);
     imageBackdrop->setGeometry({left, 0, width, kHeaderHeight});
-    pdfBackdrop->setGeometry({left, 0, width, kHeaderHeight});
+    pdfBackdrop->setGeometry({left, 0, width, kHeaderHeight + markupHeight});
     bar->strip = fullScreen;
     bar->requestPaint();
     bar->contentLeft = left;
     bar->setGeometry({0, 0, rect.width, kHeaderHeight});
+    markup->setVisible(showMarkup);
+    if (showMarkup)
+        markup->setGeometry({left, inset, width, MarkupToolbar::kHeight});
     row->sidebarWidth = left;
     row->windowButtons = !fullScreen;
     row->requestLayout();

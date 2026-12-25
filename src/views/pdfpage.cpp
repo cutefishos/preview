@@ -3,6 +3,7 @@
 
 #include "pdfpage.h"
 #include "cards.h"
+#include "markuptoolbar.h"
 #include "passworddialog.h"
 #include "pdfview.h"
 
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 using namespace cutefish;
 using cutefish::i18n::format;
@@ -23,10 +25,55 @@ using ui::rounding::centeredStart;
 
 static constexpr double kCardInset = 12;
 
+class TextNoteCard : public FloatingCard
+{
+public:
+    static constexpr double implicitWidth = 280;
+    static constexpr double implicitHeight = 40;
+
+    TextNoteCard()
+    {
+        m_field = addChild<CardField>();
+        m_field->setPlaceholder(tr("Add text annotation…"));
+        m_field->onReturn = [this](bool) {
+            if (onCommit)
+                onCommit(m_field->text());
+        };
+        m_field->onEscape = [this] {
+            if (onCancel)
+                onCancel();
+        };
+    }
+
+    void open(const std::string& initialText)
+    {
+        m_field->setText(initialText);
+        setVisible(true);
+        m_field->setFocus();
+    }
+
+    std::function<void(const std::string&)> onCommit;
+    std::function<void()> onCancel;
+
+protected:
+    void layout() override
+    {
+        const ui::RectF rect = localRect();
+        m_field->setGeometry({padding, padding, std::max(0.0, rect.width - padding * 2),
+                              std::max(0.0, rect.height - padding * 2)});
+    }
+
+private:
+    CardField* m_field;
+};
+
 PdfPage::PdfPage()
 {
     m_view = addChild<PdfView>();
     m_view->setBottomCornerRadius(ui::Theme::current().windowRadius);
+    m_view->setAnnotations(&m_annotations);
+    m_textCard = addChild<TextNoteCard>();
+    m_textCard->setVisible(false);
     m_find = addChild<FindCard>();
     m_goToPage = addChild<GoToPageCard>();
     m_message = addChild<ui::Label>();
@@ -34,6 +81,59 @@ PdfPage::PdfPage()
     m_unlock = addChild<ui::DialogButton>();
     m_unlock->setVisible(false);
     m_unlock->onClicked = [this] { askPassword(); };
+
+    m_view->onToolChanged = [this] {
+        if (m_markup)
+            m_markup->setTool(m_view->tool());
+    };
+
+    m_annotationsSub = m_annotations.changed.connect([this] {
+        if (m_markup)
+            m_markup->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
+        if (onAnnotationsChanged)
+            onAnnotationsChanged();
+    });
+
+    m_view->onTextAnnotationRequested = [this](int page, ui::RectF pageRect, uint64_t existingId) {
+        m_pendingTextPage = page;
+        m_pendingTextRect = pageRect;
+        m_pendingTextId = existingId;
+        std::string initial;
+        if (existingId != 0) {
+            if (const PdfAnnotation* ann = m_annotations.find(existingId)) {
+                if (const auto* note = std::get_if<TextAnnotation>(&ann->payload))
+                    initial = note->text;
+            }
+        }
+        m_textCard->open(initial);
+        requestLayout();
+    };
+    m_textCard->onCommit = [this](const std::string& text) {
+        m_textCard->setVisible(false);
+        if (m_pendingTextId != 0) {
+            if (text.empty())
+                m_annotations.remove(m_pendingTextId);
+            else
+                m_annotations.updateText(m_pendingTextId, text);
+        } else if (!text.empty() && m_pendingTextPage >= 0) {
+            TextAnnotation note;
+            note.rect = m_pendingTextRect;
+            note.text = text;
+            note.color = m_view->strokeColor();
+            const uint64_t id = m_annotations.add(m_pendingTextPage, std::move(note));
+            m_view->setTool(AnnotationTool::Select);
+            m_view->selectAnnotation(id);
+        }
+        m_pendingTextPage = -1;
+        m_pendingTextId = 0;
+        requestLayout();
+    };
+    m_textCard->onCancel = [this] {
+        m_textCard->setVisible(false);
+        m_pendingTextPage = -1;
+        m_pendingTextId = 0;
+        requestLayout();
+    };
 
     m_find->onEdited = [this] {
         if (!m_document)
@@ -65,7 +165,10 @@ void PdfPage::load(const std::string& path)
         m_keptPosition = m_view->scrollPosition();
     }
     m_path = path;
+    m_baseBytes.clear();
     m_view->setDocument(nullptr);
+    m_annotations.clear();
+    m_textCard->setVisible(false);
     m_subscriptions.clear();
     m_password.reset();
     if (m_document && onDocumentReplaced)
@@ -80,21 +183,75 @@ void PdfPage::clear()
 {
     closeCards();
     m_view->setDocument(nullptr);
+    m_annotations.clear();
+    if (m_markup)
+        m_markup->setVisible(false);
+    m_markupShown = false;
     m_subscriptions.clear();
     m_password.reset();
     if (m_document && onDocumentReplaced)
         onDocumentReplaced();
     m_document.reset();
     m_path.clear();
+    m_baseBytes.clear();
     updateMessage();
+}
+
+void PdfPage::setMarkupToolbar(MarkupToolbar* toolbar)
+{
+    m_markup = toolbar;
+    if (!m_markup)
+        return;
+    m_markup->setVisible(false);
+    m_markup->onToolSelected = [this](AnnotationTool tool) {
+        if (tool == AnnotationTool::Highlight && m_view->hasSelection()) {
+            m_view->highlightSelection();
+            m_view->setTool(AnnotationTool::Select);
+            m_markup->setTool(AnnotationTool::Select);
+            return;
+        }
+        m_view->setTool(tool);
+    };
+    m_markup->onColorSelected = [this](ui::Color c) { m_view->setStrokeColor(c); };
+    m_markup->onStrokeWidthSelected = [this](double w) { m_view->setStrokeWidth(w); };
+    m_markup->onSignatureClicked = [this] {
+        if (onSignatureMenuRequested)
+            onSignatureMenuRequested();
+    };
+    m_markup->onUndo = [this] { m_annotations.undo(); };
+    m_markup->onRedo = [this] { m_annotations.redo(); };
+    m_markup->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
+}
+
+const std::string& PdfPage::baseBytes()
+{
+    if (m_baseBytes.empty() && !m_path.empty()) {
+        std::ifstream in(m_path, std::ios::binary);
+        if (in)
+            m_baseBytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    return m_baseBytes;
 }
 
 void PdfPage::setTopInset(double inset)
 {
-    if (inset == m_view->topInset())
-        return;
-    m_view->setTopInset(inset);
+    m_headerInset = inset;
+    const double total = inset + (m_markupShown ? MarkupToolbar::kHeight : 0.0);
+    if (total != m_view->topInset())
+        m_view->setTopInset(total);
     requestLayout();
+}
+
+void PdfPage::setMarkupShown(bool shown)
+{
+    if (m_markupShown == shown)
+        return;
+    m_markupShown = shown;
+    if (!shown) {
+        m_view->setTool(AnnotationTool::Select);
+        m_textCard->setVisible(false);
+    }
+    setTopInset(m_headerInset);
 }
 
 bool PdfPage::isReady() const
@@ -208,6 +365,7 @@ void PdfPage::closeCards()
     }
     m_find->setVisible(false);
     m_goToPage->setVisible(false);
+    m_textCard->setVisible(false);
     requestLayout();
 }
 
@@ -291,6 +449,7 @@ void PdfPage::layout()
     };
     place(m_find, FindCard::implicitWidth, FindCard::implicitHeight);
     place(m_goToPage, GoToPageCard::implicitWidth, GoToPageCard::implicitHeight);
+    place(m_textCard, TextNoteCard::implicitWidth, TextNoteCard::implicitHeight);
 
     const ui::Theme& theme = ui::Theme::current();
     m_message->setColor(theme.text);

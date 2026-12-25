@@ -12,6 +12,7 @@
 using namespace cutefish;
 
 static constexpr const char* kRecentKey = "Recent/Files";
+static constexpr const char* kSignaturesKey = "Markup/Signatures";
 static constexpr const char* kSidebarWidthKey = "Sidebar/Width";
 
 static std::string sidebarKey(DocumentKind kind)
@@ -32,6 +33,9 @@ PreviewSettings::PreviewSettings(std::string file)
     m_recentFiles = settings.stringListValue(kRecentKey);
     if (m_recentFiles.size() > kRecentCapacity)
         m_recentFiles.resize(kRecentCapacity);
+    m_signatures = settings.stringListValue(kSignaturesKey);
+    if (m_signatures.size() > kRecentCapacity)
+        m_signatures.resize(kRecentCapacity);
 }
 
 std::string PreviewSettings::defaultPath()
@@ -100,5 +104,41 @@ void PreviewSettings::writeRecentFiles()
         settings.remove(kRecentKey);
     else
         settings.setValue(kRecentKey, m_recentFiles);
+    settings.sync();
+}
+
+std::vector<std::string> PreviewSettings::signatures() const
+{
+    std::vector<std::string> files;
+    std::error_code error;
+    for (const std::string& path : m_signatures) {
+        if (std::filesystem::exists(path, error))
+            files.push_back(path);
+    }
+    return files;
+}
+
+void PreviewSettings::addSignature(const std::string& path)
+{
+    std::erase(m_signatures, path);
+    m_signatures.insert(m_signatures.begin(), path);
+    if (m_signatures.size() > kRecentCapacity)
+        m_signatures.resize(kRecentCapacity);
+    writeSignatures();
+}
+
+void PreviewSettings::clearSignatures()
+{
+    m_signatures.clear();
+    writeSignatures();
+}
+
+void PreviewSettings::writeSignatures()
+{
+    base::Settings settings(m_file);
+    if (m_signatures.empty())
+        settings.remove(kSignaturesKey);
+    else
+        settings.setValue(kSignaturesKey, m_signatures);
     settings.sync();
 }

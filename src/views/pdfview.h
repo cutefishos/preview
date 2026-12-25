@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "pdfannotations.h"
 #include "pdfdocument.h"
 
 #include "base/signal.h"
@@ -95,6 +96,21 @@ public:
     // In the view's coordinates.
     cutefish::ui::RectF pageRect(int page) const;
     cutefish::ui::PointF viewPoint(int page, cutefish::ui::PointF point) const;
+
+    // Annotations & markup tools.
+    void setAnnotations(PdfAnnotations* annotations);
+    PdfAnnotations* annotations() const { return m_annotations; }
+    void setTool(AnnotationTool tool);
+    AnnotationTool tool() const { return m_tool; }
+    void setStrokeColor(cutefish::ui::Color color);
+    cutefish::ui::Color strokeColor() const { return m_strokeColor; }
+    void setStrokeWidth(double width);
+    double strokeWidth() const { return m_strokeWidth; }
+    uint64_t selectedAnnotation() const { return m_selectedAnnotation; }
+    void selectAnnotation(uint64_t id);
+    void deleteSelectedAnnotation();
+    bool addSignature(const std::string& pngPath);
+    void highlightSelection();
     // How many tiles are kept, and of those at the current render scale.
     size_t tileCount() const { return m_tiles.size(); }
     size_t sharpTileCount() const;
@@ -108,6 +124,9 @@ public:
     std::function<void(cutefish::ui::PointF windowPosition, const std::string& uri)> onContextMenuRequested;
     // An http, https or mailto link clicked.
     std::function<void(const std::string& uri)> onOpenUri;
+    std::function<void()> onToolChanged;
+    std::function<void()> onSelectedAnnotationChanged;
+    std::function<void(int page, cutefish::ui::RectF pageRect, uint64_t existingId)> onTextAnnotationRequested;
 
 protected:
     void layout() override;
@@ -210,4 +229,11 @@ private:
     int m_matchPage = -1;
     int m_matchIndex = -1;
     PdfRequest m_resolve;
+
+    PdfAnnotations* m_annotations = nullptr;
+    cutefish::base::Subscription m_annotationsSubscription;
+    AnnotationTool m_tool = AnnotationTool::Select;
+    cutefish::ui::Color m_strokeColor {255, 59, 48, 255};
+    double m_strokeWidth = 3.0;
+    uint64_t m_selectedAnnotation = 0;
 };

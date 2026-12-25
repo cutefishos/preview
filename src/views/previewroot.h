@@ -19,6 +19,7 @@ class SidebarDivider;
 class WindowHeader;
 }
 
+class MarkupToolbar;
 class WelcomePage;
 
 // The header. In full screen it has a strip of its own, the window's colour
@@ -63,8 +64,14 @@ public:
     bool showsPage = false;
     cutefish::ui::HeaderButtonGroup* tools;
     cutefish::ui::HeaderButton* zoomOut;
+    cutefish::ui::HeaderButton* zoomActual;
     cutefish::ui::HeaderButton* zoomIn;
     cutefish::ui::HeaderButton* rotate;
+    cutefish::ui::HeaderButtonGroup* highlightGroup;
+    cutefish::ui::HeaderButton* highlight;
+    cutefish::ui::HeaderButtonGroup* markupGroup;
+    cutefish::ui::HeaderButton* markup;
+    cutefish::ui::HeaderButtonGroup* searchGroup;
     cutefish::ui::HeaderButton* search;
     double sidebarWidth = 0;
     // Off in full screen, where the window buttons hide.
@@ -103,6 +110,7 @@ public:
     cutefish::ui::HeaderBackdrop* pdfBackdrop;
     HeaderBar* bar;
     HeaderRow* row;
+    MarkupToolbar* markup;
     cutefish::ui::SidebarDivider* divider;
 
 protected:

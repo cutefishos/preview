@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "pdfannotations.h"
 #include "pdfdocument.h"
 
 #include "base/signal.h"
@@ -20,8 +21,10 @@ class Label;
 
 class FindCard;
 class GoToPageCard;
+class MarkupToolbar;
 class PasswordDialog;
 class PdfView;
+class TextNoteCard;
 
 // A PDF under the header: its pages, the find and go to page cards over
 // their top right, and the password dialog of a protected file; a file that
@@ -60,6 +63,18 @@ public:
     FindCard* findCard() const { return m_find; }
     GoToPageCard* goToPageCard() const { return m_goToPage; }
 
+    // Markup & annotations.
+    void setMarkupToolbar(MarkupToolbar* toolbar);
+    void setMarkupShown(bool shown);
+    bool markupShown() const { return m_markupShown; }
+    void toggleMarkup() { setMarkupShown(!m_markupShown); }
+    MarkupToolbar* markupToolbar() const { return m_markup; }
+    PdfAnnotations& annotations() { return m_annotations; }
+    const PdfAnnotations& annotations() const { return m_annotations; }
+    const std::string& baseBytes();
+    std::function<void()> onSignatureMenuRequested;
+    std::function<void()> onAnnotationsChanged;
+
     // Opened, locked or unreadable.
     std::function<void()> onStateChanged;
     // The document is about to go, for a new one or none.
@@ -75,11 +90,22 @@ private:
     void updateMessage();
 
     std::string m_path;
+    std::string m_baseBytes;
     std::unique_ptr<PdfDocument> m_document;
     std::vector<cutefish::base::Subscription> m_subscriptions;
     PdfView* m_view;
+    MarkupToolbar* m_markup = nullptr;
+    TextNoteCard* m_textCard;
     FindCard* m_find;
     GoToPageCard* m_goToPage;
+    PdfAnnotations m_annotations;
+    cutefish::base::Subscription m_annotationsSub;
+    double m_headerInset = 0;
+    bool m_markupShown = false;
+    bool m_clearAnnotationsOnLoad = true;
+    int m_pendingTextPage = -1;
+    cutefish::ui::RectF m_pendingTextRect;
+    uint64_t m_pendingTextId = 0;
     cutefish::ui::Label* m_message;
     cutefish::ui::DialogButton* m_unlock;
     std::unique_ptr<PasswordDialog> m_password;
