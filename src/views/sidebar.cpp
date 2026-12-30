@@ -95,14 +95,14 @@ public:
 protected:
     void layout() override
     {
+        const double ratio = window() && window()->scale() > 0 ? window()->scale() : 1;
         const double inset = plateInset(this);
         const ui::RectF area = thumbnailArea();
         m_thumbnail->setGeometry(area);
-        const ui::SizeF number = m_number->sizeHint();
         m_number->setColor(m_row == m_sidebar.m_current ? ui::ColorRecipe(ui::ColorId::HighlightedText)
                                                         : ui::ColorRecipe(ui::ColorId::DisabledText));
         m_number->setGeometry({inset, area.bottom() + kNumberGap, std::max(0.0, geometry().width - 2 * inset),
-                               std::ceil(number.height)});
+                               m_sidebar.numberHeight(ratio)});
         if (m_sidebar.m_document)
             requestThumbnail();
     }
@@ -296,6 +296,9 @@ Sidebar::Sidebar(double headerHeight)
     m_outline->setMargins({0, kSmallSpacing, 0, 0});
     m_outline->createItem = [this] { return std::make_unique<OutlineRow>(*this); };
     m_outline->bindItem = [](ui::View* item, size_t row) { static_cast<OutlineRow*>(item)->bind(row); };
+    m_numberProbe = addChild<ui::Label>("0");
+    m_numberProbe->setFontSize(kNumberFontSize);
+    m_numberProbe->setVisible(false);
 }
 
 Sidebar::~Sidebar() = default;
@@ -334,8 +337,8 @@ void Sidebar::setDocument(PdfDocument* document)
         for (const ui::SizeF& page : document->pageSizes())
             m_pageAspect = std::max(m_pageAspect, page.height / page.width);
     }
-    updateRowHeight();
     m_list->setRowCount(document ? size_t(document->pageCount()) : 0);
+    updateRowHeight();
     m_list->reload();
     outlineChanged();
 }
@@ -487,9 +490,13 @@ double Sidebar::numberHeight(double ratio)
 {
     const ui::Theme& theme = ui::Theme::current();
     if (m_numberHeight <= 0 || ratio != m_numberRatio || theme.fontFamily != m_numberFont) {
-        ui::Label number("0");
-        number.setFontSize(kNumberFontSize);
-        m_numberHeight = std::ceil(number.sizeHint().height);
+        if (m_numberProbe) {
+            m_numberHeight = std::ceil(m_numberProbe->sizeHint().height);
+        } else {
+            ui::Label number("0");
+            number.setFontSize(kNumberFontSize);
+            m_numberHeight = std::ceil(number.sizeHint().height);
+        }
         m_numberRatio = ratio;
         m_numberFont = theme.fontFamily;
     }

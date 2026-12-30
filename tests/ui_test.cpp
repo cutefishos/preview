@@ -17,6 +17,7 @@
 #include "ui/header_button.h"
 #include "ui/image_info.h"
 #include "ui/keys.h"
+#include "ui/label.h"
 #include "ui/scroll_view.h"
 #include "ui/test_input.h"
 #include "ui/theme.h"
@@ -607,7 +608,8 @@ TEST_F(UiTest, TheHeaderKeepsOneSpacing)
     EXPECT_EQ(previous.x, toggle.right() + 12);
     EXPECT_EQ(position.x, previous.x + 2 * previous.width + 12);
     EXPECT_EQ(title.x, position.right() + 8);
-    EXPECT_EQ(window.window().size().width - tools.right(), 9);
+    // tools sits 12px before the right-most Info pill, which sits 9px from the edge.
+    EXPECT_EQ(window.window().size().width - tools.right(), 9 + 26 + 12);
     for (const RectF& rect : {toggle, tools, previous})
         EXPECT_EQ(rect.y * 2 + rect.height, PreviewWindow::kHeaderHeight);
     EXPECT_EQ(position.y, title.y);
@@ -665,4 +667,52 @@ TEST_F(UiTest, ShortcutsScrollFromEveryEdge)
         dialog->grab();
         EXPECT_GT(scroll->scrollPosition().y, 0) << "the wheel at " << point.x << ", " << point.y;
     }
+}
+
+TEST_F(UiTest, ShortcutsListsMarkupAndDocumentActions)
+{
+    Window parent;
+    parent.resize({800, 600});
+    parent.setContentView(std::make_unique<View>());
+    parent.show();
+    ShortcutsDialog shortcuts(&parent);
+    const int beforeMismatches = TestInput::layoutMismatches();
+    TestInput::setVerifiesLayout(true);
+    shortcuts.show();
+
+    Window* dialog = nullptr;
+    for (Window* window : cutefish::ui::Application::instance()->windows()) {
+        if (window->transientParent() == &parent && !window->isHidden())
+            dialog = window;
+    }
+    ASSERT_TRUE(dialog);
+    TestInput::presentFrame(*dialog);
+
+    std::vector<std::string> texts;
+    const std::function<void(View*)> collect = [&](View* view) {
+        if (auto* label = dynamic_cast<Label*>(view))
+            texts.push_back(label->text());
+        for (const auto& child : view->children())
+            collect(child.get());
+    };
+    collect(dialog->contentView());
+
+    auto hasText = [&](const std::string& target) {
+        return std::find(texts.begin(), texts.end(), target) != texts.end();
+    };
+    for (const char* expected : {
+             "Markup",
+             "Ctrl+Shift+A",
+             "Ctrl+Z",
+             "Ctrl+Shift+Z",
+             "Delete, Backspace",
+             "Ctrl+Enter, Esc",
+             "Ctrl+S",
+             "Ctrl+Alt+S",
+             "Ctrl+I",
+         }) {
+        EXPECT_TRUE(hasText(expected)) << "Missing shortcut entry: " << expected;
+    }
+    EXPECT_EQ(TestInput::layoutMismatches(), beforeMismatches);
+    TestInput::setVerifiesLayout(false);
 }

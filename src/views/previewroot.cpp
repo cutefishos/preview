@@ -4,6 +4,7 @@
 #include "previewroot.h"
 #include "application.h"
 #include "imagepage.h"
+#include "markuptoolbar.h"
 #include "pdfpage.h"
 #include "pdfview.h"
 #include "sidebar.h"
@@ -17,6 +18,7 @@
 #include "ui/header_button_group.h"
 #include "ui/label.h"
 #include "ui/painter.h"
+#include "ui/path.h"
 #include "ui/sidebar_divider.h"
 #include "ui/theme.h"
 #include "ui/window.h"
@@ -67,6 +69,99 @@ void PreviewWindow::HeaderBar::paint(ui::Painter& painter)
                             ui::color(ui::ColorId::HeaderSeparator));
 }
 
+namespace {
+
+// Standalone circular Markup toggle button whose inner circle and pen tip are
+// drawn vectorially at the exact center of the snapped plate.
+class MarkupHeaderButton : public ui::HeaderButton
+{
+public:
+    explicit MarkupHeaderButton(std::function<void()> action)
+        : ui::HeaderButton(std::string(), ui::HeaderButtonGroup::kSegment)
+    {
+        setMovesWindow(true);
+        onClicked = std::move(action);
+    }
+
+    ui::RectF visualRect() const override
+    {
+        return ui::window_controls::visualRect(localRect(), ui::window_controls::State {});
+    }
+
+protected:
+    void pointerEnter() override
+    {
+        m_hover = true;
+        HeaderButton::pointerEnter();
+    }
+    void pointerLeave() override
+    {
+        m_hover = false;
+        HeaderButton::pointerLeave();
+    }
+    void pointerPress(const ui::PointerEvent& event) override
+    {
+        if (event.button == ui::MouseButton::Left)
+            m_press = true;
+        HeaderButton::pointerPress(event);
+    }
+    void pointerRelease(const ui::PointerEvent& event) override
+    {
+        m_press = false;
+        HeaderButton::pointerRelease(event);
+    }
+
+    void paint(ui::Painter& painter) override
+    {
+        const ui::Window* win = window();
+        const bool dark = win ? win->headerDarkMode() : ui::Theme::current().darkMode;
+        const bool active = win && win->isActive();
+        const ui::RectF bounds = localRect();
+
+        ui::window_controls::paintGroupPlate(painter, bounds, dark);
+
+        const double scale = painter.scale();
+        const ui::Rect dev = painter.snappedRect(bounds);
+        const ui::PointF off = painter.offset();
+        const ui::RectF plate {dev.x / scale - off.x, dev.y / scale - off.y, dev.width / scale, dev.height / scale};
+
+        if (isChecked()) {
+            painter.fillDeviceRoundedRect(dev, dev.width / 2.0, ui::color(ui::ColorId::Highlight));
+        } else if (isEnabled() && (m_press || m_hover)) {
+            const ui::Color overlay = dark ? ui::Color::rgb(0xFFFFFF) : ui::Color::rgb(0x000000);
+            painter.fillDeviceRoundedRect(dev, dev.width / 2.0, overlay.withAlpha(m_press ? 0.08 : 0.04));
+        }
+
+        const ui::Color ink = isChecked()
+                ? ui::Color {255, 255, 255, 255}
+                : ui::window_controls::inkColor(dark, active || m_hover);
+        const double cx = plate.x + plate.width * 0.5;
+        const double cy = plate.y + plate.height * 0.5;
+        const double r = 5.6;
+
+        ui::Path path;
+        path.addEllipse({cx - r, cy - r, 2 * r, 2 * r});
+        path.moveTo(cx - 1.75, cy + 4.9);
+        path.lineTo(cx - 1.75, cy + 1.1);
+        path.lineTo(cx, cy - 3.1);
+        path.lineTo(cx + 1.75, cy + 1.1);
+        path.lineTo(cx + 1.75, cy + 4.9);
+        path.moveTo(cx - 1.55, cy + 1.1);
+        path.lineTo(cx + 1.55, cy + 1.1);
+
+        painter.save();
+        painter.multiplyOpacity(isEnabled() ? 1.0 : 0.35);
+        painter.strokePath(path, ink, 1.25, ui::LineCap::Round, ui::LineJoin::Round);
+        painter.restore();
+    }
+
+private:
+    bool m_hover = false;
+    bool m_press = false;
+};
+
+} // namespace
+
 PreviewWindow::HeaderRow::HeaderRow(PreviewWindow& owner, ui::WindowHeader* header)
     : m_header(header)
 {
@@ -84,14 +179,21 @@ PreviewWindow::HeaderRow::HeaderRow(PreviewWindow& owner, ui::WindowHeader* head
     page->setVisible(false);
     tools = addChild<ui::HeaderButtonGroup>();
     zoomOut = addButton(tools, "zoom-out", [&owner] { owner.zoomOut(); });
+    zoomActual = addButton(tools, "zoom-actual", [&owner] { owner.zoomToActualSize(); });
     zoomIn = addButton(tools, "zoom-in", [&owner] { owner.zoomIn(); });
     rotate = addButton(tools, "rotate-left", [&owner] { owner.rotate(-1); });
-    search = addButton(tools, "search", [&owner] { owner.showFind(); });
+    highlightGroup = addChild<ui::HeaderButtonGroup>();
+    highlight = addButton(highlightGroup, "highlight", [&owner] { owner.setAnnotationTool(int(AnnotationTool::Highlight)); });
+    markup = addChild<MarkupHeaderButton>([&owner] { owner.toggleMarkup(); });
+    infoGroup = addChild<ui::HeaderButtonGroup>();
+    info = addButton(infoGroup, "info", [&owner] { owner.showInfo(); });
+    searchGroup = addChild<ui::HeaderButtonGroup>();
+    search = addButton(searchGroup, "search", [&owner] { owner.showFind(); });
 }
 
 void PreviewWindow::HeaderRow::updateGroups()
 {
-    for (ui::HeaderButtonGroup* group : {sidebarGroup, arrows, tools})
+    for (ui::HeaderButtonGroup* group : {sidebarGroup, arrows, tools, highlightGroup, infoGroup, searchGroup})
         group->setVisible(group->sizeHint().width > 0);
 }
 
@@ -131,12 +233,20 @@ void PreviewWindow::HeaderRow::layout()
     }
     // The window shows only whole device pixels of a fractional width.
     double right = (std::floor(geometry().width * scale) - std::round(kHeaderInset * scale)) / scale;
-    // Rotate for an image, search for a PDF, in one place.
-    if (tools->isVisible()) {
-        right = snap(right - plateWidth(tools));
-        place(tools, right, top);
+    // Right-aligned glass pills: [zoom], [highlight], [markup], [info], [search].
+    const auto placeRight = [&](ui::View* item) {
+        if (!item->isVisible())
+            return;
+        const double w = std::floor(item->sizeHint().width * scale) / scale;
+        right = snap(right - w);
+        item->setGeometry({right, top, item->sizeHint().width, item->sizeHint().height});
         right -= kGroupGap;
-    }
+    };
+    placeRight(searchGroup);
+    placeRight(infoGroup);
+    placeRight(markup);
+    placeRight(highlightGroup);
+    placeRight(tools);
     const ui::SizeF hint = title->sizeHint();
     title->setColor(ui::ColorId::Text);
     if (showsPage) {
@@ -191,6 +301,9 @@ PreviewWindow::Root::Root(PreviewWindow& owner)
     pdfBackdrop = addChild<ui::HeaderBackdrop>(pdf->view());
     bar = addChild<HeaderBar>(kHeaderHeight);
     row = bar->header->setContent<HeaderRow>(owner, bar->header);
+    markup = addChild<MarkupToolbar>();
+    markup->setVisible(false);
+    pdf->setMarkupToolbar(markup);
     divider = addChild<ui::SidebarDivider>(Sidebar::kMinimumWidth, Sidebar::kMaximumWidth, Sidebar::kDefaultWidth);
     divider->setName("sidebarDivider");
     divider->onResized = [this](double width) {
@@ -251,14 +364,19 @@ void PreviewWindow::Root::layout()
     pdf->view()->setPageShadows(!fullScreen);
     pdf->setGeometry(content);
     welcome->setGeometry({left, kHeaderHeight, width, std::max(0.0, rect.height - kHeaderHeight)});
+    const bool showMarkup = pdfShown && pdf->isReady() && pdf->markupShown();
+    const double markupHeight = showMarkup ? MarkupToolbar::kHeight : 0.0;
     imageBackdrop->setVisible(!fullScreen && image->isVisible());
     pdfBackdrop->setVisible(!fullScreen && pdfShown);
     imageBackdrop->setGeometry({left, 0, width, kHeaderHeight});
-    pdfBackdrop->setGeometry({left, 0, width, kHeaderHeight});
+    pdfBackdrop->setGeometry({left, 0, width, kHeaderHeight + markupHeight});
     bar->strip = fullScreen;
     bar->requestPaint();
     bar->contentLeft = left;
     bar->setGeometry({0, 0, rect.width, kHeaderHeight});
+    markup->setVisible(showMarkup);
+    if (showMarkup)
+        markup->setGeometry({left, inset, width, MarkupToolbar::kHeight});
     row->sidebarWidth = left;
     row->windowButtons = !fullScreen;
     row->requestLayout();

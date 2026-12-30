@@ -3,6 +3,7 @@
 
 #include "pdfpage.h"
 #include "cards.h"
+#include "markuptoolbar.h"
 #include "passworddialog.h"
 #include "pdfview.h"
 
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 using namespace cutefish;
 using cutefish::i18n::format;
@@ -27,6 +29,7 @@ PdfPage::PdfPage()
 {
     m_view = addChild<PdfView>();
     m_view->setBottomCornerRadius(ui::Theme::current().windowRadius);
+    m_view->setAnnotations(&m_annotations);
     m_find = addChild<FindCard>();
     m_goToPage = addChild<GoToPageCard>();
     m_message = addChild<ui::Label>();
@@ -34,6 +37,18 @@ PdfPage::PdfPage()
     m_unlock = addChild<ui::DialogButton>();
     m_unlock->setVisible(false);
     m_unlock->onClicked = [this] { askPassword(); };
+
+    m_view->onToolChanged = [this] {
+        if (m_markup)
+            m_markup->setTool(m_view->tool());
+    };
+
+    m_annotationsSub = m_annotations.changed.connect([this] {
+        if (m_markup)
+            m_markup->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
+        if (onAnnotationsChanged)
+            onAnnotationsChanged();
+    });
 
     m_find->onEdited = [this] {
         if (!m_document)
@@ -65,7 +80,9 @@ void PdfPage::load(const std::string& path)
         m_keptPosition = m_view->scrollPosition();
     }
     m_path = path;
+    m_baseBytes.clear();
     m_view->setDocument(nullptr);
+    m_annotations.clear();
     m_subscriptions.clear();
     m_password.reset();
     if (m_document && onDocumentReplaced)
@@ -80,21 +97,100 @@ void PdfPage::clear()
 {
     closeCards();
     m_view->setDocument(nullptr);
+    m_annotations.clear();
+    if (m_markup)
+        m_markup->setVisible(false);
+    m_markupShown = false;
     m_subscriptions.clear();
     m_password.reset();
     if (m_document && onDocumentReplaced)
         onDocumentReplaced();
     m_document.reset();
     m_path.clear();
+    m_baseBytes.clear();
     updateMessage();
+}
+
+void PdfPage::setMarkupToolbar(MarkupToolbar* toolbar)
+{
+    m_markup = toolbar;
+    if (!m_markup)
+        return;
+    m_markup->setVisible(false);
+    m_markup->onToolSelected = [this](AnnotationTool tool) {
+        if (tool == AnnotationTool::Highlight && m_view->hasSelection()) {
+            m_view->highlightSelection();
+            m_view->setTool(AnnotationTool::Select);
+            m_markup->setTool(AnnotationTool::Select);
+            return;
+        }
+        m_view->setTool(tool);
+    };
+    m_markup->onColorSelected = [this](ui::Color c) { m_view->setStrokeColor(c); };
+    m_markup->onStrokeWidthSelected = [this](double w) { m_view->setStrokeWidth(w); };
+    m_markup->onShapeFilledChanged = [this](bool filled) { m_view->setShapeFilled(filled); };
+    m_markup->onFontSizeSelected = [this](double size) { m_view->setFontSize(size); };
+    m_markup->onTextBoldChanged = [this](bool bold) { m_view->setTextBold(bold); };
+    m_markup->onTextBackgroundStyleSelected = [this](TextAnnotation::BackgroundStyle style) {
+        m_view->setTextBackgroundStyle(style);
+    };
+    m_markup->onTextBackgroundColorSelected = [this](ui::Color c) { m_view->setTextBackgroundColor(c); };
+    m_markup->onTextBorderColorSelected = [this](ui::Color c) { m_view->setTextBorderColor(c); };
+    m_markup->onListStyleSelected = [this](TextAnnotation::ListStyle style) { m_view->setListStyle(style); };
+    m_markup->onBulletClicked = [this] { m_view->toggleBulletList(); };
+    m_markup->onMenuClosed = [this] { m_view->focusTextEditor(); };
+    m_markup->onSignatureClicked = [this] {
+        if (onSignatureMenuRequested)
+            onSignatureMenuRequested();
+    };
+    m_markup->onUndo = [this] { m_annotations.undo(); };
+    m_markup->onRedo = [this] { m_annotations.redo(); };
+    m_markup->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
+
+    m_view->onMarkupStyleChanged = [this] {
+        if (!m_markup)
+            return;
+        m_markup->setColor(m_view->strokeColor());
+        m_markup->setStrokeWidth(m_view->strokeWidth());
+        m_markup->setShapeFilled(m_view->shapeFilled());
+        m_markup->setFontSize(m_view->fontSize());
+        m_markup->setTextBold(m_view->textBold());
+        m_markup->setTextBackgroundStyle(m_view->textBackgroundStyle());
+        m_markup->setTextBackgroundColor(m_view->textBackgroundColor());
+        m_markup->setTextBorderColor(m_view->textBorderColor());
+        m_markup->setListStyle(m_view->listStyle());
+    };
+}
+
+const std::string& PdfPage::baseBytes()
+{
+    if (m_baseBytes.empty() && !m_path.empty()) {
+        std::ifstream in(m_path, std::ios::binary);
+        if (in)
+            m_baseBytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    return m_baseBytes;
 }
 
 void PdfPage::setTopInset(double inset)
 {
-    if (inset == m_view->topInset())
-        return;
-    m_view->setTopInset(inset);
+    m_headerInset = inset;
+    const double total = inset + (m_markupShown ? MarkupToolbar::kHeight : 0.0);
+    if (total != m_view->topInset())
+        m_view->setTopInset(total);
     requestLayout();
+}
+
+void PdfPage::setMarkupShown(bool shown)
+{
+    if (m_markupShown == shown)
+        return;
+    m_markupShown = shown;
+    if (!shown) {
+        m_view->commitTextEdit();
+        m_view->setTool(AnnotationTool::Select);
+    }
+    setTopInset(m_headerInset);
 }
 
 bool PdfPage::isReady() const

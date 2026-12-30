@@ -17,6 +17,7 @@ struct OutlineItem;
 }
 
 namespace cutefish::ui {
+class Label;
 class ListView;
 }
 
@@ -94,6 +95,7 @@ private:
     double m_headerHeight;
     cutefish::ui::ListView* m_list;
     cutefish::ui::ListView* m_outline;
+    cutefish::ui::Label* m_numberProbe = nullptr;
     std::vector<std::string> m_paths;
     PdfDocument* m_document = nullptr;
     std::vector<cutefish::base::Subscription> m_subscriptions;

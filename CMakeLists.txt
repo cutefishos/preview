@@ -17,18 +17,21 @@ find_package(CutefishPdf REQUIRED)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(Png REQUIRED IMPORTED_TARGET libpng)
+find_package(ZLIB REQUIRED)
 
 add_library(preview-core STATIC
     src/imagesequence.cpp
+    src/pdfannotations.cpp
     src/pdfdocument.cpp
     src/pdfworker.cpp
+    src/pdfwriter.cpp
     src/previewsettings.cpp
     src/rotation.cpp
     src/turnsaver.cpp
 )
 target_include_directories(preview-core PUBLIC src)
 find_package(Threads REQUIRED)
-target_link_libraries(preview-core PUBLIC Cutefish::Toolkit Cutefish::Pdf Threads::Threads PRIVATE PkgConfig::Png)
+target_link_libraries(preview-core PUBLIC Cutefish::Toolkit Cutefish::Pdf Threads::Threads PRIVATE PkgConfig::Png ZLIB::ZLIB)
 
 # The glyphs, built in.
 file(GLOB PREVIEW_ICONS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/icons/*.svg)
@@ -45,6 +48,8 @@ add_library(preview-ui STATIC
     src/application.cpp
     src/views/cards.cpp
     src/views/imagepage.cpp
+    src/views/infodialog.cpp
+    src/views/markuptoolbar.cpp
     src/views/passworddialog.cpp
     src/views/pdfpage.cpp
     src/views/pdfview.cpp

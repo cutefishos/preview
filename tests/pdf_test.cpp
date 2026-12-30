@@ -774,3 +774,89 @@ TEST_F(PdfUiTest, TitlesKeepRoomAfterTheSidebarToggle)
         }
     }
 }
+
+namespace {
+
+CursorShape cursorIn(const View& root, PointF pointInWindow)
+{
+    for (auto it = root.children().rbegin(); it != root.children().rend(); ++it) {
+        const View* child = it->get();
+        if (!child || !child->isVisible() || !child->isEnabled())
+            continue;
+        const PointF local = child->mapFromWindow(pointInWindow);
+        if (!RectF(0, 0, child->geometry().width, child->geometry().height).contains(local))
+            continue;
+        const CursorShape inner = cursorIn(*child, pointInWindow);
+        if (inner != CursorShape::Default)
+            return inner;
+    }
+    return root.cursorShape();
+}
+
+std::string spacedColumnsPdf()
+{
+    return pdfOf({
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>",
+        pdfStream("BT /F1 12 Tf 30 100 Td [(H) -150 (e) -150 (l) -150 (l) -150 (o) ( ) (World)] TJ "
+                  "170 0 Td (Right) Tj ET"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+}
+
+} // namespace
+
+TEST_F(PdfUiTest, TextCursorStaysIBeamAcrossLetterAndWordGaps)
+{
+    PreviewWindow& window = openPdf(writeFile(directory.filePath("spaced.pdf"), spacedColumnsPdf()));
+    PdfView* view = window.pdfPage()->view();
+    PdfDocument* document = window.pdfPage()->document();
+    ASSERT_TRUE(waitFor(loop(), [&] { return document->text(0) != nullptr; }));
+    const cutefish::pdf::PageText& text = *document->text(0);
+    ASSERT_GE(text.characters.size(), 16u);
+
+    auto cursorAtPage = [&](PointF pagePoint) {
+        const PointF pos = windowPoint(window, 0, pagePoint);
+        TestInput::movePointer(window.window(), pos);
+        return cursorIn(*view, pos);
+    };
+
+    auto findBox = [&](char32_t code, size_t from = 0) -> cutefish::base::RectF {
+        for (size_t i = from; i < text.characters.size(); ++i) {
+            if (text.characters[i].code == code && !text.characters[i].box.isEmpty())
+                return text.characters[i].box;
+        }
+        return {};
+    };
+    const cutefish::base::RectF boxH = findBox('H');
+    const cutefish::base::RectF boxE = findBox('e');
+    const cutefish::base::RectF boxO = findBox('o');
+    const cutefish::base::RectF boxW = findBox('W');
+    const cutefish::base::RectF boxD = findBox('d');
+    const cutefish::base::RectF boxR = findBox('R');
+    ASSERT_FALSE(boxH.isEmpty());
+    ASSERT_FALSE(boxE.isEmpty());
+    ASSERT_FALSE(boxO.isEmpty());
+    ASSERT_FALSE(boxW.isEmpty());
+    ASSERT_FALSE(boxD.isEmpty());
+    ASSERT_FALSE(boxR.isEmpty());
+    ASSERT_GT(boxE.x(), boxH.right());
+    ASSERT_GT(boxW.x(), boxO.right());
+
+    // On a glyph itself.
+    EXPECT_EQ(cursorAtPage({boxH.x() + boxH.width() / 2, boxH.y() + boxH.height() / 2}), CursorShape::Text);
+    // In the empty gap between 'H' and 'e'.
+    EXPECT_EQ(cursorAtPage({(boxH.right() + boxE.x()) / 2, boxH.y() + boxH.height() / 2}), CursorShape::Text);
+    // Above short 'e' but still inside the line's full height band.
+    EXPECT_LT(boxH.y(), boxE.y());
+    EXPECT_EQ(cursorAtPage({boxE.x() + boxE.width() / 2, (boxH.y() + boxE.y()) / 2}), CursorShape::Text);
+    // In the space between 'Hello' and 'World'.
+    EXPECT_EQ(cursorAtPage({(boxO.right() + boxW.x()) / 2, boxH.y() + boxH.height() / 2}), CursorShape::Text);
+    // In the wide gap between the left and right columns.
+    ASSERT_GT(boxR.x() - boxD.right(), boxH.height());
+    EXPECT_EQ(cursorAtPage({(boxD.right() + boxR.x()) / 2, boxH.y() + boxH.height() / 2}), CursorShape::Default);
+    // Well above the line on blank page space.
+    EXPECT_EQ(cursorAtPage({boxH.x() + boxH.width() / 2, boxH.y() - 30}), CursorShape::Default);
+}

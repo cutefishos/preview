@@ -28,6 +28,7 @@ struct ImageInfo;
 
 class Application;
 class ImagePage;
+class InfoDialog;
 class PdfPage;
 class PdfRequest;
 class ShortcutsDialog;
@@ -87,6 +88,23 @@ public:
     void findNext(bool backwards);
     void showGoToPage();
     void setShowsContents(bool contents);
+    // Markup & PDF saving.
+    void toggleMarkup();
+    void setMarkupShown(bool shown);
+    bool markupShown() const;
+    void setAnnotationTool(int tool);
+    void openSignatureMenu();
+    void addSignatureDialog();
+    void placeSignature(const std::string& pngPath);
+    void undoAnnotation();
+    void redoAnnotation();
+    void deleteSelectedAnnotation();
+    bool savePdf();
+    void savePdfAs();
+    bool hasUnsavedChanges() const;
+    bool hasUnsavedPrompt() const;
+    void showInfo();
+    bool hasInfoOpen() const;
     // A JPEG or PNG that may be written, still.
     bool canRotate() const;
     // Quarters clockwise; -1 turns left.
@@ -144,6 +162,8 @@ private:
     std::string shownName() const;
     void showAbout();
     void showShortcuts();
+    void promptSaveBeforeClose();
+    void forceClose();
     // The full screen header: it fades out two seconds after the pointer stops.
     void poke();
     void updateChrome();
@@ -184,7 +204,10 @@ private:
     std::unique_ptr<cutefish::ui::FileChooser> m_chooser;
     std::unique_ptr<cutefish::ui::AboutDialog> m_about;
     std::unique_ptr<ShortcutsDialog> m_shortcuts;
+    std::unique_ptr<InfoDialog> m_info;
+    std::unique_ptr<cutefish::ui::Window> m_savePrompt;
     bool m_pointerActive = true;
+    bool m_ignoreNextWritten = false;
     double m_chromeOpacity = 1;
     double m_chromeFrom = 1;
     double m_chromeTo = 1;

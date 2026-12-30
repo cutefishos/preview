@@ -194,6 +194,15 @@ void ShortcutsDialog::show()
             {trNoop("Next or previous match"), "Ctrl+G, Ctrl+Shift+G"},
             {trNoop("Select all"), "Ctrl+A"},
             {trNoop("Copy"), "Ctrl+C"},
+            {trNoop("Save"), "Ctrl+S"},
+            {trNoop("Save as"), "Ctrl+Alt+S"},
+        }},
+        {trNoop("Markup"), {
+            {trNoop("Show or hide markup toolbar"), "Ctrl+Shift+A"},
+            {trNoop("Undo"), "Ctrl+Z"},
+            {trNoop("Redo"), "Ctrl+Shift+Z"},
+            {trNoop("Delete annotation"), "Delete, Backspace"},
+            {trNoop("Finish text annotation"), "Ctrl+Enter, Esc"},
         }},
         {trNoop("Zoom"), {
             {trNoop("Zoom in or out"), "Ctrl+= Ctrl+-"},
@@ -201,6 +210,7 @@ void ShortcutsDialog::show()
             {trNoop("Actual size"), "Ctrl+9"},
         }},
         {trNoop("Window"), {
+            {trNoop("Information"), "Ctrl+I"},
             {trNoop("Full screen"), "F, F11"},
             {trNoop("Leave full screen"), "Esc"},
             {trNoop("Open a file"), "Ctrl+O"},
