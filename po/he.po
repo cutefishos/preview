@@ -1,0 +1,378 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: cutefish-preview\n"
+"Report-Msgid-Bugs-To: https://github.com/cutefishos\n"
+"POT-Creation-Date: 2026-11-13 18:50+0800\n"
+"PO-Revision-Date: 2026-12-31 12:00+0000\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: he\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/views/cards.cpp src/views/shortcutsdialog.cpp
+msgid "Find"
+msgstr "חיפוש"
+
+#. TRANSLATORS: {count} is the number of pages of the document.
+#: src/views/cards.cpp
+#, python-brace-format
+msgid "Go to page (1–{count})"
+msgstr "מעבר לעמוד (1–{count})"
+
+#: src/views/imagepage.cpp
+msgid "This image could not be displayed."
+msgstr "לא ניתן להציג את התמונה."
+
+#: src/views/passworddialog.cpp
+#, python-brace-format
+msgid "The password for “{name}” is incorrect. Try again."
+msgstr "הסיסמה של ״{name}״ שגויה. יש לנסות שוב."
+
+#: src/views/passworddialog.cpp
+#, python-brace-format
+msgid "“{name}” is protected. Enter its password to open it."
+msgstr "הקובץ ״{name}״ מוגן. יש להזין סיסמה כדי לפתוח אותו."
+
+#: src/views/passworddialog.cpp
+msgid "Password"
+msgstr "סיסמה"
+
+#: src/views/passworddialog.cpp
+msgid "Cancel"
+msgstr "ביטול"
+
+#: src/views/passworddialog.cpp src/views/previewwindow.cpp
+msgid "Open"
+msgstr "פתיחה"
+
+#: src/views/passworddialog.cpp
+msgid "Password Required"
+msgstr "נדרשת סיסמה"
+
+#: src/views/pdfpage.cpp
+msgid "Enter Password…"
+msgstr "הזנת סיסמה…"
+
+#: src/views/pdfpage.cpp
+msgid "This document is protected by a password."
+msgstr "מסמך זה מוגן בסיסמה."
+
+#: src/views/pdfpage.cpp
+msgid "This document could not be opened."
+msgstr "לא ניתן לפתוח את המסמך."
+
+#: src/views/pdfpage.cpp
+msgid "No matches"
+msgstr "אין התאמות"
+
+#. TRANSLATORS: the current match and the number of matches, such as "2 of 5".
+#. TRANSLATORS: the shown image's place among the window's images, such as "3 of 24".
+#: src/views/pdfpage.cpp src/views/previewwindow.cpp
+#, python-brace-format
+msgid "{index} of {count}"
+msgstr "{index} מתוך {count}"
+
+#: src/views/previewwindow.cpp cutefish-preview.desktop
+msgid "Preview"
+msgstr "תצוגה מקדימה"
+
+#. TRANSLATORS: after a PDF's name on the header's line: the page most in sight and the number of pages.
+#: src/views/previewwindow.cpp
+#, python-brace-format
+msgid "Page {page} of {count}"
+msgstr "עמוד {page} מתוך {count}"
+
+#: src/views/previewwindow.cpp
+#, python-brace-format
+msgid "Could not rotate {name}: it cannot be read as a JPEG or PNG image"
+msgstr "לא ניתן לסובב את {name} כי לא ניתן לקרוא אותו כתמונת JPEG או PNG"
+
+#. TRANSLATORS: {reason} is the system's error text, such as "Permission denied".
+#: src/views/previewwindow.cpp
+#, python-brace-format
+msgid "Could not rotate {name}: {reason}"
+msgstr "לא ניתן לסובב את {name}. {reason}"
+
+#: src/views/previewwindow.cpp src/views/shortcutsdialog.cpp
+msgid "Images"
+msgstr "תמונות"
+
+#: src/views/previewwindow.cpp src/views/shortcutsdialog.cpp
+msgid "PDF Documents"
+msgstr "מסמכי PDF"
+
+#: src/views/previewwindow.cpp
+msgid "Images and PDF Documents"
+msgstr "תמונות ומסמכי PDF"
+
+#: src/views/previewwindow.cpp src/views/shortcutsdialog.cpp
+msgid "Copy"
+msgstr "העתקה"
+
+#: src/views/previewwindow.cpp
+msgid "Show in Files"
+msgstr "הצגה בקבצים"
+
+#: src/views/previewwindow.cpp src/views/shortcutsdialog.cpp
+msgid "Move to Trash"
+msgstr "העברה לאשפה"
+
+#: src/views/previewwindow.cpp
+msgid "Copy Link"
+msgstr "העתקת קישור"
+
+#: src/views/previewwindow.cpp
+msgid "Select All"
+msgstr "בחירת הכול"
+
+#: src/views/previewwindow.cpp cutefish-preview.desktop
+msgid "View images and PDF documents"
+msgstr "הצגת תמונות ומסמכי PDF"
+
+#: src/views/previewwindow.cpp
+msgid "About Preview"
+msgstr "על תצוגה מקדימה"
+
+#: src/views/previewwindow.cpp
+msgid "Hide Preview"
+msgstr "הסתרת תצוגה מקדימה"
+
+#: src/views/previewwindow.cpp
+msgid "Quit Preview"
+msgstr "יציאה מתצוגה מקדימה"
+
+#: src/views/previewwindow.cpp
+msgid "File"
+msgstr "קובץ"
+
+#: src/views/previewwindow.cpp src/views/welcomepage.cpp
+msgid "Open…"
+msgstr "פתיחה…"
+
+#: src/views/previewwindow.cpp
+msgid "Open Recent"
+msgstr "פתיחת קובץ אחרון"
+
+#: src/views/previewwindow.cpp
+msgid "Clear Recent Files"
+msgstr "ניקוי רשימת הקבצים האחרונים"
+
+#: src/views/previewwindow.cpp
+msgid "Close Window"
+msgstr "סגירת חלון"
+
+#: src/views/previewwindow.cpp
+msgid "Edit"
+msgstr "עריכה"
+
+#: src/views/previewwindow.cpp
+msgid "Find…"
+msgstr "חיפוש…"
+
+#: src/views/previewwindow.cpp
+msgid "Find Next"
+msgstr "חיפוש הבא"
+
+#: src/views/previewwindow.cpp
+msgid "Find Previous"
+msgstr "חיפוש הקודם"
+
+#: src/views/previewwindow.cpp
+msgid "View"
+msgstr "תצוגה"
+
+#: src/views/previewwindow.cpp
+msgid "Show Sidebar"
+msgstr "הצגת סרגל הצד"
+
+#: src/views/previewwindow.cpp
+msgid "Thumbnails"
+msgstr "תמונות ממוזערות"
+
+#: src/views/previewwindow.cpp
+msgid "Contents"
+msgstr "תוכן עניינים"
+
+#: src/views/previewwindow.cpp
+msgid "Zoom In"
+msgstr "הגדלה"
+
+#: src/views/previewwindow.cpp
+msgid "Zoom Out"
+msgstr "הקטנה"
+
+#: src/views/previewwindow.cpp
+msgid "Zoom to Fit"
+msgstr "התאמה לחלון"
+
+#: src/views/previewwindow.cpp
+msgid "Actual Size"
+msgstr "גודל מקורי"
+
+#: src/views/previewwindow.cpp
+msgid "Enter Full Screen"
+msgstr "מעבר למסך מלא"
+
+#: src/views/previewwindow.cpp
+msgid "Hide Sidebar"
+msgstr "הסתרת סרגל הצד"
+
+#: src/views/previewwindow.cpp
+msgid "Exit Full Screen"
+msgstr "יציאה ממסך מלא"
+
+#: src/views/previewwindow.cpp
+msgid "Go"
+msgstr "מעבר"
+
+#: src/views/previewwindow.cpp
+msgid "Previous"
+msgstr "הקודם"
+
+#: src/views/previewwindow.cpp
+msgid "Next"
+msgstr "הבא"
+
+#: src/views/previewwindow.cpp
+msgid "First"
+msgstr "הראשון"
+
+#: src/views/previewwindow.cpp
+msgid "Last"
+msgstr "האחרון"
+
+#: src/views/previewwindow.cpp
+msgid "Go to Page…"
+msgstr "מעבר לעמוד…"
+
+#: src/views/previewwindow.cpp
+msgid "Tools"
+msgstr "כלים"
+
+#: src/views/previewwindow.cpp
+msgid "Rotate Left"
+msgstr "סיבוב שמאלה"
+
+#: src/views/previewwindow.cpp
+msgid "Rotate Right"
+msgstr "סיבוב ימינה"
+
+#: src/views/previewwindow.cpp src/views/shortcutsdialog.cpp
+msgid "Window"
+msgstr "חלון"
+
+#: src/views/previewwindow.cpp
+msgid "Minimize"
+msgstr "מזעור"
+
+#: src/views/previewwindow.cpp
+msgctxt "window command"
+msgid "Zoom"
+msgstr "שינוי גודל החלון"
+
+#: src/views/previewwindow.cpp
+msgid "Help"
+msgstr "עזרה"
+
+#: src/views/previewwindow.cpp src/views/shortcutsdialog.cpp
+msgid "Keyboard Shortcuts"
+msgstr "קיצורי מקשים"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Previous or next image"
+msgstr "התמונה הקודמת או הבאה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "First or last image"
+msgstr "התמונה הראשונה או האחרונה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Rotate left or right"
+msgstr "סיבוב שמאלה או ימינה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Previous or next page"
+msgstr "העמוד הקודם או הבא"
+
+#: src/views/shortcutsdialog.cpp
+msgid "A screenful up or down"
+msgstr "גלילה של מסך למעלה או למטה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "First or last page"
+msgstr "העמוד הראשון או האחרון"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Go to page"
+msgstr "מעבר לעמוד"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Next or previous match"
+msgstr "ההתאמה הבאה או הקודמת"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Select all"
+msgstr "בחירת הכול"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Zoom"
+msgstr "שינוי קנה מידה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Zoom in or out"
+msgstr "הגדלה או הקטנה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Zoom to fit"
+msgstr "התאמה לחלון"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Actual size"
+msgstr "גודל מקורי"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Full screen"
+msgstr "מסך מלא"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Leave full screen"
+msgstr "יציאה ממסך מלא"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Open a file"
+msgstr "פתיחת קובץ"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Close"
+msgstr "סגירה"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Keyboard shortcuts"
+msgstr "קיצורי מקשים"
+
+#: src/views/shortcutsdialog.cpp
+msgid "Quit"
+msgstr "יציאה"
+
+#: src/views/welcomepage.cpp
+msgid "Drop an Image or PDF Here"
+msgstr "גרירת תמונה או מסמך PDF לכאן"
+
+#: src/views/welcomepage.cpp
+msgid "Or open a file to view it."
+msgstr "אפשר גם לפתוח קובץ כדי לצפות בו."
+
+#: src/views/welcomepage.cpp
+msgid "Recent"
+msgstr "אחרונים"
+
+#: src/views/welcomepage.cpp
+msgid "Clear"
+msgstr "ניקוי"
+
+#: cutefish-preview.desktop
+msgid "Image;Picture;Photo;Viewer;PDF;Document;"
+msgstr "תמונה;צילום;תצלום;מציג;PDF;מסמך;"
